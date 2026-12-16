@@ -1,0 +1,3 @@
+// Code signing. Do not put your Team ID here: create ios/Signing.local.xcconfig
+// (ignored by git) with a single line:  DEVELOPMENT_TEAM = XXXXXXXXXX
+#include? "Signing.local.xcconfig"

@@ -1,0 +1,45 @@
+# build output
+build/
+c1bridge
+DerivedData/
+
+# personal Xcode / signing files
+xcuserdata/
+*.xcuserstate
+ios/Signing.local.xcconfig
+
+# local backup
+_backup_pre_github/
+
+# personal, unpublished bridge sources
+bridge-locale/
+
+# never publish: PIN, sessions, catalogs, photos
+pin.txt
+*.cosessiondb
+*.cocatalog*
+*.nef
+*.NEF
+*.cr3
+*.CR3
+*.arw
+*.ARW
+*.raf
+*.RAF
+*.dng
+*.DNG
+*.iiq
+*.IIQ
+*.jpg
+*.JPG
+*.jpeg
+*.tif
+*.tiff
+
+.DS_Store
+
+# local code map (regenerable)
+graphify-out/
+
+# README screenshots (demo data, CC0 photos)
+!docs/images/*.jpg

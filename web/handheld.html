@@ -1,0 +1,2176 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<script>
+/* All'avvio: apre la modalità usata per ultima (o quella scelta nelle impostazioni). Solo al primo caricamento. */
+(function(){
+  // aspetto della modalità handheld scelto nelle impostazioni: Cursori (prima versione) o Wheels (come Capture One per iPad)
+  const hhPage = localStorage.getItem("c1hhLook") === "wheels" ? "/handheld-nuova.html" : "/handheld.html";
+  if (location.pathname.indexOf("handheld") >= 0 && location.pathname !== hhPage){ location.replace(hhPage + location.search); return; }
+  const here = location.pathname.indexOf("handheld") >= 0 ? "handheld" : "tablet";
+  const q = new URLSearchParams(location.search), fromApp = q.get("last");
+  // una volta sola: prima passare da una modalità all'altra la fissava come modalità d'avvio
+  if (!localStorage.getItem("c1modeV2")){
+    localStorage.setItem("c1modeV2", "1"); localStorage.setItem("c1mode", "last");
+    try { const st = JSON.parse(localStorage.getItem("c1settings") || "{}"); st.mode = "last"; localStorage.setItem("c1settings", JSON.stringify(st)); } catch (e) {}
+  }
+  if (!sessionStorage.getItem("c1started")){
+    sessionStorage.setItem("c1started", "1");
+    const pref = localStorage.getItem("c1mode") || "last";
+    const last = fromApp || localStorage.getItem("c1last") || here;
+    const want = pref === "auto" ? (matchMedia("(orientation: portrait)").matches ? "handheld" : "tablet")
+               : (pref === "tablet" || pref === "handheld") ? pref : last;
+    if (want !== here){ location.replace(want === "handheld" ? hhPage : "/"); return; }
+  }
+  localStorage.setItem("c1last", here);
+  addEventListener("DOMContentLoaded", () => { if (window.C1Native) window.C1Native.send({t: "mode", m: here}); });
+})();
+</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="CaptureMaster">
+<meta name="theme-color" content="#0b0b0c">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/icon-180.png">
+<link rel="apple-touch-icon" sizes="152x152" href="/icons/icon-152.png">
+<link rel="apple-touch-icon" sizes="167x167" href="/icons/icon-167.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="32x32" href="/icons/icon-32.png">
+<title>CaptureMaster – modalità handheld</title>
+<style>
+:root{
+  --bg:#0b0b0c; --glass:rgba(28,28,30,.78); --glass2:rgba(44,44,47,.82); --line:rgba(255,255,255,.09);
+  --tx:#f2f2f4; --mut:#9a9aa1; --acc:#f5a524; --acc2:#3d8bff;
+  --rail:64px; --panel:340px; --top:56px;
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;color:var(--tx);overflow:hidden;-webkit-user-select:none;user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+svg{display:block}
+
+/* ---------- cornice dimostrativa (solo su schermi grandi, per provare i due orientamenti) ---------- */
+#stage{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(circle at 50% 30%,#1d1d22,#050506)}
+#demo{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:50;display:flex;gap:6px;align-items:center;
+  background:rgba(30,30,34,.9);border:1px solid var(--line);border-radius:12px;padding:5px;font-size:13px}
+#demo button{padding:6px 12px;border-radius:8px;color:var(--mut)}
+#demo button.on{background:#3a3a40;color:var(--tx)}
+#demo span{color:var(--mut);padding:0 8px}
+#device{position:absolute;left:50%;top:calc(50% + 22px);transform:translate(-50%,-50%);background:var(--bg);overflow:hidden;border-radius:26px;box-shadow:0 0 0 10px #18181b,0 0 0 11px #2c2c31,0 30px 80px rgba(0,0,0,.6);
+  width:1180px;height:820px;container-type:size}
+#device.portrait{width:820px;height:1180px}
+body.real #stage{display:block} body.real #demo{display:none}
+body.real #device{left:0;top:0;transform:none!important;width:100vw!important;height:100dvh!important;border-radius:0;box-shadow:none}
+
+/* ---------- foto ---------- */
+#canvas{position:absolute;inset:0;display:grid;place-items:center;padding:calc(var(--top) + 14px) calc(var(--rail) + 18px) 74px 18px;}   /* niente animazione del riquadro: ridimensionare la foto a ogni passo costa troppo */
+#novar,#canvas>#photoWrap{grid-area:1/1}
+#novar{text-align:center;padding:30px;color:rgba(255,255,255,.55);font-size:15px;pointer-events:none}
+#novar[hidden]{display:none}
+#device.novar #photoWrap{visibility:hidden}
+#device.panel-open #canvas{padding-right:calc(var(--rail) + var(--panel) + 26px)}
+#device.film-open #canvas{padding-bottom:150px}
+#photoWrap{position:relative;max-width:100%;max-height:100%;display:grid}
+#photo{max-width:100%;max-height:calc(100cqh - var(--top) - 100px);object-fit:contain;display:block;border-radius:2px;transition:filter .08s}
+#device.film-open #photo{max-height:calc(100cqh - var(--top) - 176px)}
+#beforeTag{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.6);padding:4px 10px;border-radius:7px;font-size:12px;display:none}
+#device.before #beforeTag{display:block}
+#cropFrame{position:absolute;inset:6% 9%;border:1.5px solid rgba(255,255,255,.95);box-shadow:0 0 0 9999px rgba(0,0,0,.45);display:none;pointer-events:none}
+#cropFrame i{position:absolute;background:rgba(255,255,255,.35)}
+#cropFrame i:nth-child(1){left:33.3%;top:0;bottom:0;width:1px}#cropFrame i:nth-child(2){left:66.6%;top:0;bottom:0;width:1px}
+#cropFrame i:nth-child(3){top:33.3%;left:0;right:0;height:1px}#cropFrame i:nth-child(4){top:66.6%;left:0;right:0;height:1px}
+#cropFrame b{position:absolute;width:22px;height:22px;border:3.5px solid #fff}
+#cropFrame b:nth-of-type(1){left:-4px;top:-4px;border-right:0;border-bottom:0}#cropFrame b:nth-of-type(2){right:-4px;top:-4px;border-left:0;border-bottom:0}
+#cropFrame b:nth-of-type(3){left:-4px;bottom:-4px;border-right:0;border-top:0}#cropFrame b:nth-of-type(4){right:-4px;bottom:-4px;border-left:0;border-top:0}
+#device.cropping #cropFrame{display:block}
+
+/* ---------- barra superiore ---------- */
+#top{position:absolute;top:0;left:0;right:0;height:var(--top);display:flex;align-items:center;gap:6px;padding:0 10px 0 8px;z-index:5;
+  background:linear-gradient(rgba(0,0,0,.55),rgba(0,0,0,0))}
+.tbtn{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;color:#e8e8ea}
+.tbtn:active,.tbtn.on{background:rgba(255,255,255,.12)}
+.tbtn.on{color:var(--acc)}
+.tbtn svg{width:22px;height:22px}
+#title{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding-left:4px}
+#title b{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pill{font-size:11.5px;padding:3px 9px;border-radius:999px;background:rgba(245,165,36,.16);color:var(--acc);white-space:nowrap}
+#shot{font-size:12px;color:var(--mut);white-space:nowrap;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#shot:empty{display:none}
+.dot{width:8px;height:8px;border-radius:50%;background:#3c3;flex:none}
+.sep{width:1px;height:22px;background:var(--line);margin:0 4px}
+
+/* ---------- istogramma ---------- */
+#histo{position:absolute;top:calc(var(--top) + 4px);left:14px;width:200px;height:74px;border-radius:12px;background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  border:1px solid var(--line);z-index:4;display:none;padding:8px}
+#device.histo #histo{display:block}
+#histo canvas{width:100%;height:100%}
+
+/* ---------- colonna strumenti (come Lightroom: a destra) ---------- */
+#rail{position:absolute;right:0;top:var(--top);bottom:0;width:var(--rail);display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 0 16px;z-index:6;overflow-y:auto;scrollbar-width:none}
+#rail::-webkit-scrollbar{display:none}
+.rbtn{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;color:#d8d8dc;position:relative;flex:none}
+.rbtn svg{width:24px;height:24px}
+.rbtn.on{background:rgba(255,255,255,.14);color:#fff}
+.rbtn.on::after{content:"";position:absolute;right:-8px;top:12px;bottom:12px;width:3px;border-radius:2px;background:var(--acc)}
+.rbtn em{position:absolute;right:7px;top:7px;width:7px;height:7px;border-radius:50%;background:var(--acc)}
+.rlabel{display:none}
+.rsep{width:28px;height:1px;background:var(--line);margin:4px 0;flex:none}
+
+/* ---------- pannello ---------- */
+#panel{position:absolute;top:calc(var(--top) + 4px);right:calc(var(--rail) + 6px);bottom:12px;width:var(--panel);z-index:5;
+  background:rgba(28,28,31,.95);   /* niente sfocatura: sopra l'anteprima dal vivo andrebbe ricalcolata a ogni fotogramma */
+  border:1px solid var(--line);border-radius:18px;will-change:transform;display:flex;flex-direction:column;
+  transform:translateX(calc(100% + var(--rail)));opacity:0;transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .2s}
+#device.panel-open #panel{transform:none;opacity:1}
+#phead{display:flex;align-items:center;gap:8px;padding:14px 12px 10px 18px;border-bottom:1px solid var(--line)}
+#phead h2{margin:0;font-size:17px;font-weight:650;flex:1}
+#phead .tbtn{width:34px;height:34px}
+#phead .tbtn svg{width:19px;height:19px}
+#pbody{flex:1;overflow-y:auto;padding:4px 0 18px;-webkit-overflow-scrolling:touch}
+.grp{border-bottom:1px solid var(--line)}
+.grp>h3{margin:0;display:flex;align-items:center;gap:8px;padding:13px 18px 11px;font-size:13px;font-weight:600;color:#e6e6ea;letter-spacing:.2px}
+.grp>h3 .chev{margin-left:auto;transition:transform .2s;color:var(--mut)}
+.grp>h3 .rst{color:var(--mut);font-size:12px;font-weight:500}
+.grp.closed>h3 .chev{transform:rotate(-90deg)}
+.grp.closed .gbody{display:none}
+.gbody{padding:0 18px 12px}
+.sl{padding:7px 0 9px}
+.sl .row{display:flex;justify-content:space-between;font-size:13px;color:#d6d6da;margin-bottom:9px}
+.sl .row span:last-child{color:var(--tx);font-variant-numeric:tabular-nums;min-width:48px;text-align:right}
+.sl.changed .row span:first-child{color:#fff}
+.track{position:relative;height:22px;touch-action:none}
+.track .bar{position:absolute;left:0;right:0;top:10px;height:2px;border-radius:2px;background:rgba(255,255,255,.22)}
+.track .fill{position:absolute;top:10px;height:2px;background:#fff;border-radius:2px}
+.track .mid{position:absolute;left:50%;top:6px;width:1px;height:10px;background:rgba(255,255,255,.35)}
+.track .knob{position:absolute;top:2px;width:18px;height:18px;margin-left:-9px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+.track.grad .bar{height:6px;top:8px;opacity:.95}
+.track.grad .fill{display:none}
+.chips{display:flex;flex-wrap:wrap;gap:7px;padding:6px 0 8px}
+.chip{padding:7px 12px;border-radius:999px;background:rgba(255,255,255,.08);font-size:12.5px;color:#ddd}
+.chip.on{background:var(--tx);color:#111}
+.seg{display:flex;background:rgba(255,255,255,.08);border-radius:10px;padding:3px;margin:6px 0 10px}
+.seg button{flex:1;padding:7px 0;border-radius:8px;font-size:12.5px;color:#ccc}
+.seg button.on{background:#5a5a60;color:#fff}
+.sw{display:flex;align-items:center;justify-content:space-between;padding:8px 0;font-size:13px}
+.switch{width:44px;height:26px;border-radius:13px;background:#48484d;position:relative;transition:background .2s;flex:none}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .2s}
+.switch.on{background:#34c759}.switch.on::after{transform:translateX(18px)}
+.bigbtn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:12px;border-radius:12px;background:rgba(255,255,255,.1);font-size:14px;margin:6px 0}
+.bigbtn.acc{background:var(--acc);color:#111;font-weight:600}
+.note{font-size:12px;color:var(--mut);line-height:1.45;margin:6px 0}
+.crumbs{display:flex;flex-wrap:wrap;gap:4px;font-size:12.5px;color:var(--mut);padding:10px 18px 4px}
+.crumbs b{color:var(--tx);font-weight:500}
+.sgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;padding:8px 18px 12px}
+.scard{border-radius:12px;overflow:hidden;background:#222;position:relative;aspect-ratio:4/5}
+.scard img{width:100%;height:100%;object-fit:cover;display:block}
+.scard span{position:absolute;left:0;right:0;bottom:0;padding:16px 8px 7px;font-size:11.5px;background:linear-gradient(transparent,rgba(0,0,0,.85));text-align:left}
+.scard.on{outline:2.5px solid var(--acc);outline-offset:-2.5px}
+.scard.on::after{content:"✓";position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;background:var(--acc);color:#111;font-size:13px;display:grid;place-items:center;font-weight:700}
+.folders{display:flex;gap:8px;overflow-x:auto;padding:8px 18px 4px;scrollbar-width:none}
+.folders::-webkit-scrollbar{display:none}
+.folders button{flex:none;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,.07);font-size:12.5px;display:flex;gap:6px;align-items:center}
+.layer{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:12px;background:rgba(255,255,255,.06);margin:6px 0}
+.layer.on{background:rgba(245,165,36,.16);outline:1px solid rgba(245,165,36,.5)}
+.layer i{width:40px;height:40px;border-radius:8px;background:#333 center/cover;flex:none}
+.layer div{flex:1;font-size:13.5px}.layer small{display:block;color:var(--mut);font-size:11.5px}
+.wheels{display:flex;justify-content:center;padding:8px 0 4px}
+.wheel{width:190px;height:190px;border-radius:50%;position:relative;
+  background:radial-gradient(circle,#fff 0,rgba(255,255,255,0) 70%),conic-gradient(from 90deg,#f33,#f3f,#36f,#3ff,#3f3,#fc3,#f33)}
+.wheel::after{content:"";position:absolute;left:58%;top:40%;width:18px;height:18px;margin:-9px;border-radius:50%;border:2.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.4)}
+#curveC{width:100%;aspect-ratio:1;background:rgba(0,0,0,.3);border-radius:10px;display:block}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:6px 0}
+.tile{background:rgba(255,255,255,.07);border-radius:12px;padding:10px;text-align:center}
+.tile small{display:block;color:var(--mut);font-size:11px}.tile b{font-size:17px}
+.shutter{width:76px;height:76px;border-radius:50%;margin:14px auto;border:4px solid #fff;display:grid;place-items:center}
+.shutter::after{content:"";width:60px;height:60px;border-radius:50%;background:#fff}
+
+/* ---------- barra in basso: valutazione, etichetta, pellicola ---------- */
+#bottom{position:absolute;left:0;right:var(--rail);bottom:0;height:62px;display:flex;align-items:center;gap:14px;padding:0 18px;z-index:4;
+  background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.6))}
+#device.panel-open #bottom{right:calc(var(--rail) + var(--panel) + 12px)}
+.stars{display:flex;gap:2px}
+.stars button{font-size:19px;color:#5c5c62;width:26px}
+.stars button.on{color:#fff}
+.tags{display:flex;gap:7px}
+.tags button{width:17px;height:17px;border-radius:50%;border:2px solid transparent}
+.tags button.on{border-color:#fff}
+#bottom .grow{flex:1}
+#film{position:absolute;left:0;right:var(--rail);bottom:62px;height:88px;display:flex;gap:6px;padding:6px 18px;overflow-x:auto;z-index:4;
+  transform:translateY(160px);transition:transform .28s ease;scrollbar-width:none}
+#film::-webkit-scrollbar{display:none}
+#device.film-open #film{transform:none}
+#device.panel-open #film{right:calc(var(--rail) + var(--panel) + 12px)}
+#film div{flex:none;width:64px;height:76px;border-radius:6px;background:#2a2a2e center/cover;opacity:.75}
+#film div.on{opacity:1;outline:2px solid #fff;outline-offset:1px}
+
+/* ---------- toast valore (come LR mentre trascini) ---------- */
+#hud{position:absolute;left:50%;top:calc(var(--top) + 12px);transform:translateX(-50%);background:rgba(0,0,0,.7);padding:7px 14px;border-radius:10px;font-size:13px;z-index:7;opacity:0;transition:opacity .2s;pointer-events:none}
+#hud.on{opacity:1}
+
+/* ---------- menu "Altro" ---------- */
+#menu{position:absolute;top:calc(var(--top) - 2px);right:10px;width:270px;z-index:30;background:var(--glass2);backdrop-filter:blur(26px);-webkit-backdrop-filter:blur(26px);
+  border:1px solid var(--line);border-radius:14px;padding:6px;box-shadow:0 18px 50px rgba(0,0,0,.5);display:none}
+#device.menu-open #menu{display:block}
+#menu button{display:flex;align-items:center;gap:12px;width:100%;padding:11px 12px;border-radius:9px;font-size:14px;text-align:left}
+#menu button:active{background:rgba(255,255,255,.1)}
+#menu button svg{width:20px;height:20px;color:#d8d8dc;flex:none}
+#menu button small{display:block;color:var(--mut);font-size:11.5px;margin-top:1px}
+#menu hr{border:0;border-top:1px solid var(--line);margin:5px 6px}
+
+/* ---------- impostazioni ---------- */
+#settings{position:absolute;inset:0;z-index:40;background:rgba(0,0,0,.45);display:none;place-items:center}
+#device.settings-open #settings{display:grid}
+.sheet{width:min(820px,92%);height:min(640px,88%);background:#1c1c1e;border:1px solid var(--line);border-radius:20px;display:flex;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+.snav{width:230px;flex:none;background:#151517;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:12px 10px}
+.snav h2{font-size:22px;margin:6px 8px 12px;font-weight:700}
+.snav button{display:flex;align-items:center;gap:11px;padding:9px 10px;border-radius:10px;font-size:14px;text-align:left}
+.snav button.on{background:var(--acc2);color:#fff}
+.snav button i{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;flex:none;font-style:normal}
+.snav button i svg{width:17px;height:17px;color:#fff}
+.snav .chev{display:none}
+.sdet{flex:1;display:flex;flex-direction:column;min-width:0}
+.shead{display:flex;align-items:center;gap:8px;padding:14px 14px 10px 22px;border-bottom:1px solid var(--line)}
+.shead h3{flex:1;margin:0;font-size:17px}
+.shead .back{display:none;color:var(--acc2);font-size:15px;padding:6px 8px 6px 0}
+.sdone{color:var(--acc2);font-weight:600;font-size:15px;padding:6px 10px}
+.sbody{flex:1;overflow-y:auto;padding:6px 22px 24px}
+.sgrp{margin:16px 0 0}
+.sgrp>h4{margin:0 0 6px 4px;font-size:12px;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.4px;display:flex;gap:8px;align-items:center}
+.scope{font-size:10.5px;text-transform:none;letter-spacing:0;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,.08);color:#bbb;font-weight:500}
+.scope.mac{background:rgba(61,139,255,.18);color:#8db8ff}
+.scard2{background:#2a2a2d;border-radius:12px;overflow:hidden}
+.srow{display:flex;align-items:center;gap:12px;min-height:46px;padding:8px 14px;border-bottom:1px solid var(--line);font-size:14px}
+.srow:last-child{border-bottom:0}
+.srow>span{flex:1;min-width:0}
+.srow>span small{display:block;color:var(--mut);font-size:12px;margin-top:2px;line-height:1.35}
+.srow .val{color:var(--mut);font-size:14px;flex:none}
+.srow .ok{color:#34c759}.srow .warn{color:#ff9f0a}
+.srow .seg{margin:0;min-width:230px;flex:none}
+.srow button.link{color:var(--acc2);font-size:14px}
+.srow button.danger{color:#ff453a;font-size:14px}
+.sfoot{font-size:12px;color:var(--mut);margin:7px 4px 0;line-height:1.45}
+.fold{display:flex;align-items:center;gap:10px}
+.fold input{width:20px;height:20px;accent-color:var(--acc2)}
+
+/* lato sinistro per la colonna strumenti */
+#device.rail-left #rail{right:auto;left:0}
+#device.rail-left .rbtn.on::after{right:auto;left:-8px}
+#device.rail-left #panel{right:auto;left:calc(var(--rail) + 6px);transform:translateX(calc(-100% - var(--rail)))}
+#device.rail-left.panel-open #panel{transform:none}
+#device.rail-left #canvas{padding-left:calc(var(--rail) + 18px);padding-right:18px}
+#device.rail-left.panel-open #canvas{padding-left:calc(var(--rail) + var(--panel) + 26px);padding-right:18px}
+#device.rail-left #bottom,#device.rail-left #film{left:var(--rail);right:0}
+#device.rail-left.panel-open #bottom,#device.rail-left.panel-open #film{left:calc(var(--rail) + var(--panel) + 12px);right:0}
+#device.rail-left #histo{left:auto;right:14px}
+/* contrasto alto */
+#device.hc{--glass:rgba(10,10,12,.94);--glass2:rgba(20,20,22,.96);--line:rgba(255,255,255,.2);--mut:#c4c4ca}
+#device.txt-s #panel,#device.txt-s .sheet{zoom:.92}
+#device.txt-l #panel,#device.txt-l .sheet{zoom:1.1}
+#toast{position:absolute;left:50%;bottom:90px;transform:translateX(-50%);background:rgba(0,0,0,.8);padding:10px 16px;border-radius:12px;font-size:13.5px;z-index:60;opacity:0;transition:opacity .25s;pointer-events:none}
+#toast.on{opacity:1}
+
+/* ---------- libreria: cataloghi e sessioni ---------- */
+#library{position:absolute;inset:0;z-index:35;background:#111113;display:none;flex-direction:column}
+#device.library-open #library{display:flex}
+.lhead{display:flex;align-items:center;gap:10px;height:var(--top);padding:0 12px 0 8px;border-bottom:1px solid var(--line);flex:none}
+.lhead h2{margin:0;font-size:18px;font-weight:700;flex:1}
+.lsearch{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.08);border-radius:10px;padding:0 10px;height:36px;width:300px}
+.lsearch input{flex:1;background:none;border:0;outline:0;color:var(--tx);font:inherit;font-size:14px}
+.lsearch svg{width:16px;height:16px;color:var(--mut)}
+.lmain{flex:1;display:flex;min-height:0}
+.lsrc{width:230px;flex:none;border-right:1px solid var(--line);padding:12px 10px;overflow-y:auto}
+.lsrc h4{margin:14px 10px 6px;font-size:11.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.4px;font-weight:600}
+.lsrc h4:first-child{margin-top:2px}
+.lsrc button{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border-radius:10px;font-size:14px;text-align:left}
+.lsrc button.on{background:rgba(255,255,255,.12)}
+.lsrc button svg{width:19px;height:19px;color:#cfcfd4;flex:none}
+.lsrc button em{margin-left:auto;font-style:normal;color:var(--mut);font-size:12.5px}
+.lsrc button.off{color:#77777d}
+.llist{flex:1;overflow-y:auto;padding:14px 18px 30px}
+.lfilters{display:flex;gap:7px;margin-bottom:12px;align-items:center}
+.lfilters .grow{flex:1}
+.lfilters small{color:var(--mut);font-size:12.5px}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.lcard{display:flex;gap:12px;align-items:center;padding:12px;border-radius:14px;background:#1d1d20;border:1px solid var(--line);text-align:left;min-width:0}
+.lcard:active{background:#26262a}
+.lcard .ic{width:46px;height:46px;border-radius:11px;display:grid;place-items:center;flex:none}
+.lcard .ic svg{width:24px;height:24px;color:#fff}
+.lcard.catalog .ic{background:linear-gradient(135deg,#3d8bff,#2554b8)}
+.lcard.session .ic{background:linear-gradient(135deg,#f5a524,#b86b10)}
+.lcard div{min-width:0;flex:1}
+.lcard b{display:block;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lcard small{display:block;color:var(--mut);font-size:12px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lcard .badge{font-size:10.5px;padding:2px 7px;border-radius:999px;background:rgba(52,199,89,.18);color:#5ad67d;margin-left:6px;font-weight:600;vertical-align:1px}
+.lcard.off{opacity:.45}
+.lcard.cur{border-color:rgba(52,199,89,.55)}
+.lempty{color:var(--mut);font-size:14px;padding:40px 0;text-align:center}
+.lsec{font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.4px;margin:18px 2px 8px;font-weight:600}
+.lsec:first-child{margin-top:2px}
+/* conferma apertura */
+#confirm{position:absolute;inset:0;z-index:45;background:rgba(0,0,0,.5);display:none;place-items:center}
+#device.confirm-open #confirm{display:grid}
+.cbox{width:min(380px,86%);background:#2a2a2d;border-radius:16px;overflow:hidden;text-align:center}
+.cbox h3{margin:20px 18px 6px;font-size:16px}
+.cbox p{margin:0 18px 18px;color:#c8c8cd;font-size:13px;line-height:1.45}
+.cbox .btns{display:flex;border-top:1px solid var(--line)}
+.cbox .btns button{flex:1;padding:13px;font-size:15px;color:var(--acc2)}
+.cbox .btns button+button{border-left:1px solid var(--line);font-weight:600}
+
+/* ================= parti funzionanti ================= */
+#photoWrap{transform-origin:50% 50%;isolation:isolate}
+#photoUnder{position:absolute;display:none;max-width:none;max-height:none;z-index:-1;pointer-events:none}
+#canvas{touch-action:none;overflow:hidden}
+#photoSide{position:absolute;object-fit:contain;pointer-events:none;border-radius:2px;will-change:transform}
+#photoSide[hidden]{display:none}
+#device.chrome-off #top,#device.chrome-off #bottom,#device.chrome-off #rail,#device.chrome-off #film{opacity:0;pointer-events:none}
+#top,#bottom,#rail,#film{transition:opacity .2s, transform .28s ease}
+.rbtn em{display:none}.rbtn.dirty em{display:block}
+.sl.active .knob{transform:scale(1.25)}
+.sl .v{cursor:pointer}
+.grp>h3{cursor:pointer}
+.grp>h3 .rst{margin-left:auto;padding:2px 8px;border-radius:8px;font-size:15px}
+.grp>h3 .rst + .chev{margin-left:4px}
+.cbinfo{font-size:12.5px;color:#cfcfd4;margin:6px 0;font-variant-numeric:tabular-nums}
+.cbinfo.err{color:#ff6b61}
+.note.pad,.chips.pad{padding-left:18px;padding-right:18px}
+.wheel2{width:200px;height:200px;border-radius:50%;position:relative;touch-action:none}
+.wheel2 canvas{width:100%;height:100%;border-radius:50%;display:block}
+.wheel2 .puck{position:absolute;width:20px;height:20px;margin:-10px;border-radius:50%;border:2.5px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.5);pointer-events:none}
+.curvebox{width:100%;aspect-ratio:1;background:rgba(0,0,0,.3);border-radius:10px;touch-action:none;margin:4px 0}
+#curveC{width:100%;height:100%;background:none}
+/* ritaglio sulla foto */
+#cropFrame{pointer-events:auto;touch-action:none;cursor:move}
+#cropFrame u{position:absolute;width:44px;height:44px;margin:-22px;z-index:2}
+#cropFrame u[data-h="nw"]{left:0;top:0}#cropFrame u[data-h="ne"]{left:100%;top:0}#cropFrame u[data-h="sw"]{left:0;top:100%}#cropFrame u[data-h="se"]{left:100%;top:100%}
+#cropFrame u[data-h="n"]{left:50%;top:0}#cropFrame u[data-h="s"]{left:50%;top:100%}#cropFrame u[data-h="w"]{left:0;top:50%}#cropFrame u[data-h="e"]{left:100%;top:50%}
+#cropFrame.active{border-color:var(--acc)}
+/* livelli */
+.layer{cursor:pointer}
+.cedot{width:12px;height:12px;border-radius:50%;flex:none;display:inline-block}
+/* tether */
+.shutter{display:grid;background:none}
+.shutter:disabled{opacity:.35}
+.tile select{width:100%;margin-top:4px;background:none;border:0;color:var(--tx);font:inherit;font-size:16px;font-weight:600;text-align:center;text-align-last:center;-webkit-appearance:none;appearance:none}
+.field{display:block;font-size:12px;color:var(--mut);margin:8px 0}
+.field input{display:block;width:100%;margin-top:4px;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--tx);font:inherit;font-size:15px}
+.kv{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;padding:4px 0;color:#d6d6da}.kv span:last-child{color:var(--mut);text-align:right}
+.bigbtn:disabled{opacity:.5}
+.copycard{display:flex;gap:10px;margin-top:8px;align-items:flex-start}
+.copycard img{width:96px;height:96px;object-fit:cover;border-radius:8px;cursor:pointer}
+.copycard b{display:block;font-size:13px;word-break:break-all}.copycard small{display:block;color:var(--mut);font-size:11.5px;margin:3px 0 6px}
+.copycard .chip{display:inline-block;text-decoration:none}
+#copyView{position:absolute;inset:0;z-index:55;background:rgba(0,0,0,.92);display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+#device.copy-open #copyView{display:flex}
+#copyView img{max-width:94%;max-height:86%;object-fit:contain;-webkit-user-select:auto;user-select:auto;-webkit-touch-callout:default}
+#copyView p{color:var(--mut);font-size:13px;margin:0}
+/* stili */
+.ssearch{padding:10px 18px 4px}
+.ssearch input{width:100%;padding:9px 12px;border-radius:10px;border:0;background:rgba(255,255,255,.08);color:var(--tx);font:inherit;font-size:14px;outline:0}
+#stylePrev{display:flex;align-items:center;gap:6px;margin:8px 18px;padding:8px 10px;border-radius:12px;background:rgba(245,165,36,.16)}
+#stylePrev[hidden]{display:none}
+#stylePrev span{flex:1;font-size:12.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.shdr{display:flex;align-items:center;justify-content:space-between;padding:12px 18px 4px;font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.4px;font-weight:600}
+.shdr .chip{text-transform:none;letter-spacing:0;font-weight:500}
+.crumbs button{color:var(--acc2);font-size:12.5px}.crumbs button:last-child{color:var(--tx)}
+.slist{padding:2px 10px 8px}
+.folder{display:flex;align-items:center;gap:10px;width:100%;padding:8px 8px;border-radius:10px;text-align:left;font-size:14px}
+.folder:active{background:rgba(255,255,255,.08)}
+.folder svg{width:20px;height:20px;color:#8fb4ee;flex:none}.folder span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folder em{font-style:normal;color:var(--mut);font-size:12px}.folder b{color:var(--mut);font-weight:400}
+.sitem{display:flex;align-items:center;gap:4px;border-radius:10px}
+.sitem .sn{flex:1;min-width:0;text-align:left;padding:7px 8px;border-radius:10px;font-size:13.5px}
+.sitem .sn span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sitem .sn small{display:block;color:var(--mut);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sitem.act .sn{color:var(--acc)}.sitem.act{background:rgba(245,165,36,.12)}
+.sitem .pressing,.sn.pressing{background:rgba(255,255,255,.12)}
+.sitem .lay{color:var(--mut);padding:5px 6px;border-radius:8px;display:grid;place-items:center}
+.sact,.sstrip{display:flex;align-items:center;gap:6px;margin:6px 14px 2px;min-width:0}
+.sact{background:rgba(245,165,36,.12);border-radius:12px;padding:4px 5px 4px 10px}
+.sstl{flex:none;font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.4px;font-weight:600}
+.sscroll{flex:1;min-width:0;display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;touch-action:pan-x;-webkit-overflow-scrolling:touch}
+.sscroll::-webkit-scrollbar{display:none}
+.sscroll .chip{flex:none;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.sitem .fav{color:#55555b;font-size:16px;padding:6px 8px}.sitem .fav.on{color:#ffd60a}
+.slrow{display:flex;align-items:center;gap:10px;padding:6px 18px;font-size:13px}
+.slrow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.slrow input{width:110px;accent-color:var(--acc)}.slrow em{font-style:normal;color:var(--mut);width:38px;text-align:right;font-size:12px}
+/* la mia pagina */
+.edrow{display:flex;align-items:center;gap:6px;padding:7px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+.edrow span{flex:1;min-width:0}.edrow small{display:block;color:var(--mut);font-size:11px}
+.edrow button{min-width:32px;height:30px;border-radius:8px;background:rgba(255,255,255,.08);font-size:13px}
+.edrow button.on{background:var(--acc);color:#111}.edrow button:disabled{opacity:.3}
+.edgroup summary{padding:10px 0;font-size:13.5px;font-weight:600;cursor:pointer}
+/* pellicola */
+#film .fitem{flex:none;width:64px;height:76px;border-radius:6px;overflow:hidden;position:relative;opacity:.7;background:#222}
+#film .fitem img{width:100%;height:100%;object-fit:cover;display:block}
+#film .fitem.on{opacity:1;outline:2px solid #fff;outline-offset:1px}
+#film .fitem b{position:absolute;left:3px;bottom:2px;font-size:8px;color:#fff;text-shadow:0 0 3px #000;font-weight:400}
+#film .fitem i{position:absolute;right:4px;top:4px;width:8px;height:8px;border-radius:50%}
+#film .fempty{color:var(--mut);font-size:13px;padding:24px}
+#fcount{font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums}
+/* collegamento */
+#offline{position:absolute;inset:0;z-index:58;background:rgba(0,0,0,.6);display:none;place-items:center}
+#device.offline #offline{display:grid}
+.obox{width:min(360px,86%);background:#1f1f22;border:1px solid var(--line);border-radius:18px;padding:22px;text-align:center}
+.obox b{display:block;font-size:16px;margin:12px 0 6px}.obox p{color:var(--mut);font-size:13px;line-height:1.45;margin:0 0 14px}
+.obox button{color:var(--acc2);font-size:15px;padding:8px 14px}
+.spin{width:28px;height:28px;margin:0 auto;border-radius:50%;border:3px solid rgba(255,255,255,.15);border-top-color:var(--acc);animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.srow .val.warn{color:#ff9f0a}
+
+/* ================= VERTICALE: strumenti in basso, pannello a foglio ================= */
+@container (max-aspect-ratio: 1/1){
+  #rail{top:auto;left:0;right:0;bottom:0;width:auto;height:76px;flex-direction:row;justify-content:flex-start;padding:6px 10px calc(6px + env(safe-area-inset-bottom));overflow-x:auto;overflow-y:hidden;
+    background:rgba(18,18,20,.92);border-top:1px solid var(--line);gap:2px}
+  .rbtn{width:62px;height:60px;border-radius:12px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px}
+  .rbtn svg{width:22px;height:22px}
+  .rlabel{display:block;font-size:10px;color:var(--mut);white-space:nowrap}
+  .rbtn.on .rlabel{color:#fff}
+  .rbtn.on::after{right:auto;left:16px;right:16px;top:auto;bottom:-2px;width:auto;height:3px}
+  .rsep{width:1px;height:30px;margin:0 4px}
+  #panel{top:auto;left:0;right:0;bottom:76px;width:auto;height:44%;border-radius:20px 20px 0 0;border-bottom:0;transform:translateY(calc(100% + 80px))}
+  #phead{padding-top:8px;position:relative}
+  #phead::before{content:"";position:absolute;top:6px;left:50%;width:38px;height:5px;margin-left:-19px;border-radius:3px;background:rgba(255,255,255,.25)}
+  #phead h2{margin-top:10px}
+  #canvas{padding:calc(var(--top) + 10px) 12px 150px}
+  #device.panel-open #canvas{padding-right:12px;padding-bottom:calc(44cqh + 92px)}
+  #photo{max-height:calc(100cqh - var(--top) - 170px)}
+  #device.panel-open #photo{max-height:calc(56cqh - var(--top) - 104px)}
+  #bottom{right:0;bottom:76px;height:56px}
+  #device.panel-open #bottom{display:none}
+  #film{right:0;bottom:132px}
+  #device.panel-open #film{display:none}
+  #device.film-open #canvas{padding-bottom:236px}
+  .sgrid{grid-template-columns:repeat(4,1fr)}
+
+
+  /* libreria in verticale: sorgenti come schede orizzontali */
+  .lmain{flex-direction:column}
+  .lsrc{width:auto;border-right:0;border-bottom:1px solid var(--line);display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding:10px 12px;flex:none;scrollbar-width:none}
+  .lsrc h4{display:none}
+  .lsrc button{width:auto;flex:none;white-space:nowrap;background:rgba(255,255,255,.06)}
+  .lsrc button.on{background:var(--tx);color:#111}
+  .lsrc button.on svg{color:#111}
+  .lsearch{width:220px}
+  .lgrid{grid-template-columns:repeat(2,1fr)}
+  /* impostazioni in verticale: elenco sezioni, poi dettaglio (come Impostazioni di iPadOS su schermo stretto) */
+  .sheet{width:100%;height:94%;align-self:end;border-radius:20px 20px 0 0;border-bottom:0}
+  #settings{place-items:end center}
+  .snav{width:100%;border-right:0}
+  .snav .chev{display:block;margin-left:auto;color:var(--mut)}
+  .snav button.on{background:none;color:inherit}
+  .sdet{display:none}
+  .sheet.detail .snav{display:none}
+  .sheet.detail .sdet{display:flex}
+  .shead .back{display:block}
+  .srow .seg{min-width:250px}
+  #device.rail-left #rail{left:0;right:0}
+  #device.rail-left #panel{left:0;right:0;transform:translateY(calc(100% + 80px))}
+  #device.rail-left.panel-open #panel{transform:none}
+  #device.rail-left #canvas,#device.rail-left.panel-open #canvas{padding-left:12px;padding-right:12px}
+  #device.rail-left #bottom,#device.rail-left #film{left:0}
+}
+
+/* stato della camera collegata all'iPad (dall'app nativa) */
+.camst{display:inline-flex;align-items:center;gap:5px;flex:none;padding:3px 8px 3px 6px;border-radius:999px;background:#ffffff10;font-size:12px;font-weight:600;letter-spacing:.02em;color:#ddd;white-space:nowrap}
+.camst[hidden]{display:none}
+.camst svg{width:15px;height:15px}
+.camst.ready{color:#4cd964;background:#4cd96422}
+.camst.busy{color:#ffcc00;background:#ffcc0022}
+.camst.busy svg{animation:campulse .8s ease-in-out infinite alternate}
+.camst.prep,.camst.wait{color:#aaa}
+.camst.error{color:#ff5a52;background:#ff5a5222}
+@keyframes campulse{from{opacity:1}to{opacity:.35}}
+.camst.q{background:rgba(255,159,10,.18)!important;color:#ffb340!important}.conn .camst.q #camstTxt,.camst.q #camstTxt{display:inline!important}
+.lc1off{display:flex;align-items:center;gap:12px;margin:0 0 12px;padding:10px 14px;border-radius:12px;background:rgba(255,170,60,.12);color:#f3c27a;font-size:13px}.lc1off span{flex:1}
+
+/* Esporta: pannello largo, ricette e copia a sinistra, browser delle foto a destra */
+@media (orientation:landscape){
+  #device.panel-wide #panel{width:min(880px, calc(100% - var(--rail) - 40px))}
+  #device.panel-wide #pbody{display:grid;grid-template-columns:minmax(280px,330px) 1fr;column-gap:12px;align-items:start}
+  #device.panel-wide #pbody > .grp:not([data-gid="export:2"]){grid-column:1}
+  #device.panel-wide #pbody > .grp[data-gid="export:2"]{grid-column:2;grid-row:1 / span 6;position:sticky;top:0}
+  #device.panel-wide #expBrowser{height:calc(100vh - 210px)}
+}
+#expBrowser{min-height:420px}
+.exprow{display:flex;gap:8px;align-items:center;margin-top:8px}.exprow .bigbtn{flex:1;margin:0}.exprow .seg{flex:1;min-width:0}
+.exprow .seg button{min-width:0;padding-left:4px;padding-right:4px}.exprow .chip{flex:none}.ricon{width:40px;justify-content:center;font-size:17px}
+#ipadBtn.chip{padding:0 20px;min-height:34px;background:var(--acc);color:#111;font-weight:600;border-color:transparent}
+/* Esporta a pagina intera, sopra foto e barra in alto; la barra degli strumenti resta per cambiare pagina */
+#device.panel-full #panel{top:var(--top)!important;left:0!important;right:var(--rail)!important;bottom:0!important;width:auto!important;height:auto!important;
+  border-radius:0!important;border:0!important;z-index:7;background:#111214!important}
+#device.panel-full.rail-left #panel{left:var(--rail)!important;right:0!important}
+@container (max-aspect-ratio: 1/1){ #device.panel-full #panel,#device.panel-full.rail-left #panel{left:0!important;right:0!important;bottom:76px!important} }
+#device.panel-full #pbody{display:flex;flex-direction:column;overflow:hidden;padding:0}
+#device.panel-full #expPanel{flex:1;min-height:0}
+
+/* mia pagina: sezioni richiudibili e schemi di partenza */
+.csech{display:flex;align-items:center;gap:8px;width:calc(100% - 28px);margin:8px 14px 2px;padding:8px 2px;border-bottom:1px solid rgba(255,255,255,.1);font-size:12px;letter-spacing:.06em;text-transform:uppercase;font-weight:700;color:var(--mut);text-align:left}
+.csech b{display:inline-block;transform:rotate(90deg);transition:transform .2s;font-weight:400}.csec.closed .csech b{transform:none}
+.csech span{flex:1}.csech small{font-weight:500;letter-spacing:0}
+.cindex{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.cindex .chip{flex:none}.cindex .chip.cdim{opacity:.5}
+.ctplrow{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;padding:4px 14px 14px}
+.ctplc{display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;padding:12px;border-radius:14px;background:rgba(255,255,255,.06)}
+.ctplc b{font-size:15px}.ctplc span{color:var(--mut);font-size:12px}
+</style>
+</head>
+<body>
+<div id="demo"><span>CaptureMaster · handheld</span><button data-o="landscape" class="on">Orizzontale</button><button data-o="portrait">Verticale</button><button data-o="real">Schermo intero</button></div>
+<div id="stage">
+<div id="device" class="panel-open">
+  <div id="canvas"><div id="novar" hidden>Seleziona una variante da mostrare</div><div id="photoWrap"><img id="photo" alt=""><div id="beforeTag">Prima</div><div id="cropFrame"><i></i><i></i><i></i><i></i><b></b><b></b><b></b><b></b><u data-h="nw"></u><u data-h="n"></u><u data-h="ne"></u><u data-h="e"></u><u data-h="se"></u><u data-h="s"></u><u data-h="sw"></u><u data-h="w"></u></div></div></div>
+
+  <div id="top">
+    <button class="tbtn" id="bLib" title="Libreria: cataloghi e sessioni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <div id="title"><span class="dot" title="Collegato al Mac"></span><b id="fname">Connessione al Mac…</b><span id="shot"></span><span class="camst" id="camst" hidden title="Camera collegata all'iPad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span id="camstTxt"></span></span><span class="pill" id="layerPill" hidden></span></div>
+    <button class="tbtn" id="bHisto" title="Istogramma"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 20h18M5 20V12M9 20V7M13 20v-9M17 20V9M21 20v-4"/></svg></button>
+    <button class="tbtn" id="bBA" title="Prima / dopo: tocca per accendere o spegnere"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/><path d="M12 4h7a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-7z" fill="currentColor" opacity=".35"/></svg></button>
+    <div class="sep"></div>
+    <button class="tbtn" id="bUndo" title="Annulla"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+    <button class="tbtn" id="bRedo" title="Ripeti"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+    <div class="sep"></div>
+    <button class="tbtn" id="bCopy" title="Copia regolazioni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>
+    <button class="tbtn" id="bApply" title="Applica (incolla) le regolazioni copiate alla foto scelta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="5" y="4.5" width="14" height="16.5" rx="2"/><rect x="9" y="2.5" width="6" height="4" rx="1"/><path d="M9 13h6M12 10v6" stroke-linecap="round"/></svg></button>
+    <button class="tbtn" id="bMore" title="Altro"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
+  </div>
+
+  <div id="histo"><canvas id="hc" width="368" height="116"></canvas></div>
+  <div id="hud"></div>
+
+  <nav id="rail"></nav>
+
+  <section id="panel">
+    <div id="phead"><h2 id="ptitle">Esposizione</h2>
+      <button class="tbtn" id="pReset" title="Azzera strumento"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></button>
+      <button class="tbtn" id="pclose" title="Chiudi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div id="pbody"></div>
+  </section>
+
+
+  <div id="menu">
+    <button data-m="tablet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M15 5v14"/></svg><span>Passa alla Console<small>Pannelli fissi e cursori grandi</small></span></button>
+    <button data-m="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>Impostazioni</span></button>
+    <hr>
+    <button data-m="auto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M18 15l.8 1.7 1.7.8-1.7.8L18 20l-.8-1.7-1.7-.8 1.7-.8z"/></svg><span>Regolazione automatica</span></button>
+    <button data-m="reset"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span>Azzera tutte le regolazioni</span></button>
+    <hr>
+    <button data-m="reconnect"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20 11a8 8 0 0 0-14.6-4.5M4 13a8 8 0 0 0 14.6 4.5"/><path d="M4 4v4h4M20 20v-4h-4"/></svg><span>Ricollega al Mac</span></button>
+    <button data-m="home" id="mHome" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg><span>Schermata iniziale<small>Cambia Mac e sessioni offline</small></span></button>
+  </div>
+  <div id="settings"><div class="sheet" id="sheet">
+    <div class="snav" id="snav"></div>
+    <div class="sdet"><div class="shead"><button class="back" id="sback">‹ Impostazioni</button><h3 id="stitle"></h3><button class="sdone" id="sdone">Fine</button></div><div class="sbody" id="sbody"></div></div>
+  </div></div>
+
+  <div id="library">
+    <div class="lhead">
+      <button class="tbtn" id="lclose" title="Torna alla foto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h2>Libreria</h2>
+      <label class="lsearch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="lq" placeholder="Cerca cataloghi e sessioni"></label>
+      <button class="tbtn" data-newsession title="Nuova sessione"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button class="tbtn" id="lreload" title="Aggiorna"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20 11a8 8 0 0 0-14.6-4.5M4 13a8 8 0 0 0 14.6 4.5"/><path d="M4 4v4h4M20 20v-4h-4"/></svg></button>
+    </div>
+    <div class="lmain"><nav class="lsrc" id="lsrc"></nav><div class="llist" id="llist"><div class="lempty">Cerco cataloghi e sessioni sul Mac…</div></div></div>
+  </div>
+  <div id="confirm"><div class="cbox"><h3 id="ctitle"></h3><p id="ctext"></p><div class="btns"><button id="cno">Annulla</button><button id="cyes">Apri</button></div></div></div>
+  <div id="toast"></div>
+  <div id="offline"><div class="obox"><div class="spin"></div><b>Connessione al Mac…</b><p>Controlla che il Mac sia acceso, sulla stessa rete e con il bridge di CaptureMaster aperto.</p><button>Cambia Mac</button></div></div>
+  <div id="copyView"><img alt=""><p>Tieni premuta l'immagine per salvarla in Foto · tocca per chiudere</p></div>
+  <div id="film"></div>
+  <div id="bottom">
+    <div class="stars" id="stars"></div>
+    <div class="tags" id="tags"></div>
+    <div class="grow"></div>
+    <span id="fcount"></span>
+    <button class="tbtn" id="bFilm" title="Pellicola"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 6v12M16 6v12"/></svg></button>
+  </div>
+</div>
+</div>
+
+<script src="/filter.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const ICONS = {"ce": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 3v9l7.8 4.5\"/><path d=\"M12 12L4.2 16.5\"/></svg>", "custom": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"3\" width=\"8\" height=\"8\" rx=\"1.5\"/><rect x=\"13\" y=\"3\" width=\"8\" height=\"8\" rx=\"1.5\"/><rect x=\"3\" y=\"13\" width=\"8\" height=\"8\" rx=\"1.5\"/><path d=\"M17 13v8M13 17h8\" stroke-linecap=\"round\"/></svg>", "exp": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 3a9 9 0 0 0 0 18z\" fill=\"currentColor\"/></svg>", "wb": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><path d=\"M10 4a2 2 0 1 1 4 0v9.5a4 4 0 1 1-4 0z\"/><path d=\"M12 10v6\"/></svg>", "cb": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><circle cx=\"8\" cy=\"9\" r=\"5\"/><circle cx=\"16\" cy=\"9\" r=\"5\"/><circle cx=\"12\" cy=\"15.5\" r=\"5\"/></svg>", "curves": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\" opacity=\".5\"/><path d=\"M4 19C9 19 9 6 20 5\"/></svg>", "det": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><path d=\"M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z\"/></svg>", "bw": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\"><rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"3\"/><path d=\"M4 20L20 4v13a3 3 0 0 1-3 3z\" fill=\"currentColor\"/></svg>", "crop": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><path d=\"M7 2v15h15\"/><path d=\"M2 7h15v15\"/></svg>", "layers": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\"><path d=\"M12 3l9 5-9 5-9-5z\"/><path d=\"M3 13l9 5 9-5\"/></svg>", "styles": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><path d=\"M4 20l9-9\"/><path d=\"M14 4l1 2 2 1-2 1-1 2-1-2-2-1 2-1zM19 11l.7 1.3L21 13l-1.3.7L19 15l-.7-1.3L17 13l1.3-.7z\" fill=\"currentColor\"/></svg>", "tether": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\"><path d=\"M3 8a2 2 0 0 1 2-2h2.5l1.5-2h6l1.5 2H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/><circle cx=\"12\" cy=\"13\" r=\"4\"/></svg>", "export": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3v12\"/><path d=\"M7 8l5-5 5 5\"/><path d=\"M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5\"/></svg>"};
+ICONS.base = ICONS.exp; ICONS.color = ICONS.cb; ICONS.fin = ICONS.det; ICONS.fx = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\"><path d=\"M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z\"/><path d=\"M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z\"/></svg>";
+const HUE = "linear-gradient(90deg,#f33,#fc3,#3f3,#3ff,#36f,#f3f,#f33)";
+const C = {
+  exposure:   {label:"Esposizione", min:-4,  max:4,   def:0, dec:2},
+  contrast:   {label:"Contrasto",   min:-50, max:50,  def:0, dec:0},
+  brightness: {label:"Luminosità",  min:-50, max:50,  def:0, dec:0},
+  saturation: {label:"Saturazione", min:-100,max:100, def:0, dec:0},
+  highlight:  {label:"Alte luci",   min:-100,max:100, def:0, dec:0},
+  shadow:     {label:"Ombre",       min:-100,max:100, def:0, dec:0},
+  white:      {label:"Bianco",      min:-100,max:100, def:0, dec:0},
+  black:      {label:"Nero",        min:-100,max:100, def:0, dec:0},
+  levelShadow:{label:"Punto del nero",  min:0,  max:255, def:0,   dec:0},
+  levelMid:   {label:"Mezzitoni",       min:-1, max:1,   def:0,   dec:2},
+  levelHigh:  {label:"Punto del bianco",min:0,  max:255, def:255, dec:0},
+  temperature:{label:"Kelvin",      min:800, max:14000, def:null, dec:0, curve:"log", unit:" K",
+               grad:"linear-gradient(90deg,#2d6bd6,#8fb4ee 38%,#e8e0c8 58%,#f0b050)"},
+  tint:       {label:"Tinta",       min:-50, max:50,  def:0, dec:1, grad:"linear-gradient(90deg,#3fae5a,#cfd6cc 50%,#c955c4)"},
+  clarity:    {label:"Chiarezza",   min:-100,max:100, def:0, dec:0},
+  structure:  {label:"Struttura",   min:-100,max:100, def:0, dec:0},
+  dehaze:     {label:"Quantità",    min:0,   max:100, def:0, dec:0},
+  vignetting: {label:"Quantità",    min:-4,  max:4,   def:0, dec:2, unit:" EV"},
+  sharpAmount:{label:"Quantità",    min:0,   max:1000,def:null, dec:0},
+  sharpRadius:{label:"Raggio",      min:0.2, max:2.5, def:null, dec:1},
+  sharpThreshold:{label:"Soglia",   min:0,   max:12,  def:null, dec:1},
+  sharpHalo:  {label:"Soppressione alone", min:0, max:100, def:0, dec:0},
+  nrLum:      {label:"Luminanza",   min:0, max:100, def:null, dec:0},
+  nrDetails:  {label:"Dettagli",    min:0, max:100, def:null, dec:0},
+  nrColor:    {label:"Colore",      min:0, max:100, def:null, dec:0},
+  nrPixel:    {label:"Pixel singolo",min:0, max:100, def:0, dec:0},
+  grainImpact:{label:"Impatto",     min:0, max:100, def:0, dec:0},
+  grainGran:  {label:"Granularità", min:0, max:100, def:50, dec:0},
+  moireAmount:{label:"Quantità",    min:0, max:100, def:0, dec:0},
+  moirePattern:{label:"Pattern",    min:4, max:80,  def:8, dec:0},
+  bwRed:      {label:"Rosso",   min:-100,max:100,def:0,dec:0,grad:"linear-gradient(90deg,#111,#e33)"},
+  bwYellow:   {label:"Giallo",  min:-100,max:100,def:0,dec:0,grad:"linear-gradient(90deg,#111,#ec3)"},
+  bwGreen:    {label:"Verde",   min:-100,max:100,def:0,dec:0,grad:"linear-gradient(90deg,#111,#3c4)"},
+  bwCyan:     {label:"Ciano",   min:-100,max:100,def:0,dec:0,grad:"linear-gradient(90deg,#111,#3cd)"},
+  bwBlue:     {label:"Blu",     min:-100,max:100,def:0,dec:0,grad:"linear-gradient(90deg,#111,#36e)"},
+  bwMagenta:  {label:"Magenta", min:-100,max:100,def:0,dec:0,grad:"linear-gradient(90deg,#111,#d3d)"},
+  splitHHue:  {label:"Tonalità",   min:0, max:360, def:null, dec:0, unit:"°", grad:HUE},
+  splitHSat:  {label:"Saturazione",min:0, max:100, def:0, dec:0},
+  splitSHue:  {label:"Tonalità",   min:0, max:360, def:null, dec:0, unit:"°", grad:HUE},
+  splitSSat:  {label:"Saturazione",min:0, max:100, def:0, dec:0},
+  rotation:   {label:"Rotazione",   min:-45, max:45, def:0, dec:2, unit:"°"},
+  keyVert:    {label:"Verticale",   min:-75, max:75, def:0, dec:1},
+  keyHorz:    {label:"Orizzontale", min:-75, max:75, def:0, dec:1},
+  keyAmount:  {label:"Quantità",    min:10,  max:120,def:100, dec:0, unit:"%"},
+  keyAspect:  {label:"Proporzioni", min:-50, max:100,def:0, dec:0},
+  keySkew:    {label:"Inclinazione",min:-45, max:45, def:0, dec:1},
+  __cropSize: {label:"Dimensione ritaglio", min:5, max:100, def:100, dec:0, unit:"%"},
+  __opacity:  {label:"Opacità",     min:1,   max:100, def:100, dec:0, unit:"%"},
+  __feather:  {label:"Sfumatura",   min:0,   max:100, def:0, dec:0},
+  __refine:   {label:"Rifinitura",  min:0,   max:300, def:0, dec:0},
+  __lumaLow:  {label:"Luminosità da", min:0, max:255, def:0, dec:0},
+  __lumaHigh: {label:"Luminosità a",  min:0, max:255, def:255, dec:0},
+  __lumaFLow: {label:"Transizione ombre", min:0, max:255, def:0, dec:0},
+  __lumaFHigh:{label:"Transizione luci",  min:0, max:255, def:0, dec:0},
+  __lumaRad:  {label:"Raggio",      min:0,   max:100, def:0, dec:0},
+  __lumaSens: {label:"Sensibilità", min:0,   max:100, def:50, dec:0},
+};
+C.cbMidLight = {label:"Luminosità", min:-1, max:1, def:0, dec:2};
+const dev = $("#device");
+
+/* ---------- Color Editor (base): tonalità e saturazione dei canali di Capture One ---------- */
+const CE_CH = [["Rosso","#e5484d"],["Arancio","#f2994a"],["Giallo","#f2d94e"],["Verde","#46b65b"],["Ciano","#3cc8d8"],["Blu","#3b82f6"],["Viola","#9b6cf0"],["Rosa","#e86fb5"],["Tutti","conic-gradient(#e5484d,#f2d94e,#46b65b,#3cc8d8,#3b82f6,#e86fb5,#e5484d)"]];
+
+// sfumature come in Capture One: tonalità del canale ±30°, saturazione dal grigio al colore pieno
+const CE_HUE = [0, 30, 58, 120, 185, 225, 270, 320];
+const ceGrad = (i, f) => { const h = CE_HUE[i - 1];
+  if (h == null) return f === "h" ? "linear-gradient(90deg,#f33,#fc3,#3f3,#3ff,#36f,#f3f,#f33)" : "linear-gradient(90deg,#777,#f33,#fc3,#3f3,#3ff,#36f,#f3f)";
+  return f === "h" ? `linear-gradient(90deg,hsl(${h - 30},85%,55%),hsl(${h},85%,55%),hsl(${h + 30},85%,55%))` : `linear-gradient(90deg,hsl(${h},6%,52%),hsl(${h},45%,52%),hsl(${h},95%,52%))`; };
+CE_CH.forEach((_, i) => { C[`ce${i+1}h`] = {label:"Tonalità", min:-30, max:30, def:0, dec:1, unit:"°", grad:ceGrad(i + 1, "h")}; C[`ce${i+1}s`] = {label:"Saturazione", min:-80, max:80, def:0, dec:1, grad:ceGrad(i + 1, "s")}; });
+function onColorEditor(m){ for (const [k, v] of Object.entries(m.adj || {})) if (!recent(k)) cur.adj[k] = v; refreshPanel(); }
+
+/* ---------- strumenti: stessi della modalità tablet, stesso ordine logico di Capture One ---------- */
+// le pagine seguono l'ordine di lavoro: stili, livelli e maschere, geometria, base, colore, effetti, rifiniture
+const TOOLS = [
+  ["styles","Stili"],["layers","Livelli"],["crop","Ritaglio"],["base","Base"],["color","Colore"],["fx","Effetti"],["fin","Rifiniture"],
+  "|",["tether","Tether"],["export","Esporta"]
+];
+const TITLES = {styles:"Stili e preset",layers:"Livelli e maschere",crop:"Ritaglio e geometria",base:"Base",color:"Colore",fx:"Effetti",fin:"Rifiniture",
+  exp:"Esposizione",wb:"Bilanciamento del bianco",cb:"Color Balance",ce:"Color Editor",curves:"Curve",bw:"Bianco e nero",tether:"Tether",export:"Esporta",custom:"La mia pagina"};
+// pagine che raccolgono più strumenti
+const SUBS = {base:["wb","exp","curves"], color:["cb","ce","bw"]};
+const inTool = t => tool === t || (SUBS[tool] || []).includes(t);
+
+function chips(a, on){ return `<div class="chips">${a.map((x,i)=>`<button class="chip${i===on?" on":""}" data-chip>${x}</button>`).join("")}</div>`; }
+C.cbShadowLight = {label:"Luminosità", min:-1, max:1, def:0, dec:2};
+C.cbHighLight = {label:"Luminosità", min:-1, max:1, def:0, dec:2};
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+/* ================= impostazioni (salvate sull'iPad) ================= */
+const SET_KEY = "c1settings";
+const DEF = {mode: localStorage.getItem("c1mode") || "last", hhLook: localStorage.getItem("c1hhLook") || "sliders", railSide:"right", contrast:"std", text:"m", live:true,
+  cropBorder: localStorage.getItem("c1cropBorder") !== "0", baMode:"full", dblReset:true, sens:"norm", trialHold:false,
+  folders:{}, rniBrand:"all", rniGrainy:"both"};
+let S = Object.assign({}, DEF, JSON.parse(localStorage.getItem(SET_KEY) || "{}"));
+S.trialHold = false;   // la prova dello stile tenendo premuto non c'è più
+if (!S.folders || Array.isArray(S.folders)) S.folders = {};
+// prima "Automatica" era il valore di partenza: chi non l'aveva scelta passa a "Ultima usata"
+if (!localStorage.getItem("c1modeV2")){ if (S.mode === "auto") S.mode = "last"; localStorage.setItem("c1modeV2", "1"); localStorage.setItem("c1mode", S.mode); }
+const save = () => { localStorage.setItem(SET_KEY, JSON.stringify(S)); localStorage.setItem("c1mode", S.mode); localStorage.setItem("c1hhLook", S.hhLook || "sliders"); localStorage.setItem("c1cropBorder", S.cropBorder ? "1" : "0"); applySettings(); };
+function applySettings(){
+  dev.classList.toggle("rail-left", S.railSide === "left");
+  dev.classList.toggle("hc", S.contrast === "hi");
+  dev.classList.remove("txt-s","txt-l"); if (S.text !== "m") dev.classList.add("txt-" + S.text);
+}
+function toast(t){ const el = $("#toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2200); }
+
+/* ================= connessione: stesso protocollo della modalità tablet ================= */
+let ws, connected = false, c1 = false, variant = null, cur = {adj:{}}, layers = {list:[], current:1}, film = [];
+let latency = null, lastErr = "";
+const lastLocal = {}, active = new Set(), dirty = new Map();
+const recent = (k, ms = 1500) => active.has(k) || performance.now() - (lastLocal[k] || 0) < ms;
+function connect(){
+  ws = window.hws = new WebSocket(`ws://${location.hostname || "localhost"}:8788`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => {
+    connected = true; setStatus();
+    ws.send(JSON.stringify({t:"hello", pin:(document.cookie.match(/(?:^|; )c1pin=([^;]+)/)||[])[1]}));
+    cmd("compareState"); cmd("activeStyles");
+    if (S.live) startPreview();
+    toolOpened(tool);
+  };
+  ws.onclose = () => { connected = false; frameOK = false; setStatus(); setTimeout(connect, 1500); };
+  ws.onmessage = e => e.data instanceof ArrayBuffer ? onFrame(e.data) : onMsg(JSON.parse(e.data));
+}
+function cmd(c, extra = {}){ if (connected) ws.send(JSON.stringify({t:"cmd", c, ...extra})); }
+function cmd0(o){ if (connected) ws.send(JSON.stringify(o)); }
+setInterval(() => {   // ~50 Hz: solo l'ultimo valore di ogni controllo
+  if (!dirty.size || !connected) return;
+  for (const [k, v] of dirty){
+    if (k.startsWith("__cv|")){ const [, ch, i] = k.split("|"); ws.send(JSON.stringify({t:"curvePt", ch, i:+i, x:v[0], y:v[1]})); }
+    else if (k === "__crop") ws.send(JSON.stringify({t:"crop", v}));
+    else if (k === "__opacity") ws.send(JSON.stringify({t:"cmd", c:"layerOpacity", v:layers.current, o:v}));
+    else ws.send(JSON.stringify({t:"set", k, v}));
+  }
+  dirty.clear();
+}, 20);
+let connT = 0;
+function setStatus(){
+  const d = $("#title .dot");
+  d.style.background = connected ? (c1 ? "#34c759" : "#ff9f0a") : "#ff453a";
+  d.title = connected ? (c1 ? "Collegato a Capture One" : "Capture One non è aperto") : "Non collegato";
+  if (!connected) $("#fname").textContent = "Connessione al Mac…";
+  else if (!c1) $("#fname").textContent = "Capture One non è aperto";
+  clearTimeout(connT);
+  if (connected) dev.classList.remove("offline"); else connT = setTimeout(() => dev.classList.add("offline"), 1200);
+}
+
+function onMsg(m){
+  if (m.t === "pin"){ location.reload(); return; }   // il Mac chiede il PIN: la pagina ricaricata mostra l'accesso
+  onLibMsg(m); window.copySel && copySel.onMsg(m);
+  switch (m.t){
+    case "status": c1 = m.c1; setStatus(); if (typeof LIB !== "undefined" && LIB && dev.classList.contains("library-open")) renderLibrary(); break;
+    case "latency": latency = m.ms; break;
+    case "toast": toast(m.msg); break;
+    case "thumb": window.c1ThumbRefresh && c1ThumbRefresh(m.id); break;
+    case "error": nsOnMsg(m); lastErr = m.msg || ""; if (!/^libraryOpen/.test(lastErr)) toast(lastErr);
+      if (/^(beforeafter|cropBorder)/.test(lastErr)) cmd("compareState");
+      if (/^export/.test(lastErr) && window.ExportPanel) ExportPanel.error(lastErr);
+      break;
+    case "styleTree": setStyleTree(m.tree); break;
+    case "activeStyles": activeStyles = m.list || []; if (tool === "styles") renderStyles(); break;
+    case "curves": onCurves(m.data); break;
+    case "colorEditor": onColorEditor(m); break;
+    case "camera": renderCamera(m); break;
+    case "layers": layers = m; renderLayers(); updatePill();
+      if (tool === "layers"){ const key = variant + "/" + m.current; if (key !== lastLumaLayer){ lastLumaLayer = key; cmd("luma"); } } break;
+    case "luma": onLuma(m); break;
+    case "document": variant = wantVar = shownVar = null; film = []; renderFilm(); break;      // altra sessione: gli id delle foto ricominciano da capo
+    case "frameFor": frameVar = m.id || null; break;
+    case "macFilterError": C1Filter.onError(m.msg); toast("Filtro solo sull'iPad: " + m.msg); break;
+    case "film": C1Filter.onFilm(m); film = m.list || []; renderFilm(); window.ExpBrowser && ExpBrowser.setFilm(film); break;
+    case "compare": setCompare(m.on); break;
+    case "sessionDefaults": case "sessionCreated": nsOnMsg(m); break;
+    case "zoom": nextZ = {s:m.s||1, x:m.x||0, y:m.y||0, w:m.w||1, h:m.h||1}; zoomPending = true; if (m.err) toast(m.err); break;
+    case "cropBorder": cropBorderLive = m.on; refreshPanel(); break;
+    case "preview": onPreviewStatus(m); break;
+    case "recipes": case "exportStatus": case "ipadReady": window.ExportPanel && ExportPanel.onMsg(m); break;   // exportpanel.js
+    case "state": onState(m); break;
+  }
+}
+let curLayerName = "", curLayerBg = true;
+function updatePill(){ const p = $("#layerPill"); p.hidden = curLayerBg; p.textContent = "Livello: " + curLayerName; }
+function onState(m){
+  c1 = true; setStatus();
+  if (m.build){ if (!window.__build) window.__build = m.build; else if (window.__build !== m.build && !active.size) location.reload(); }   // bridge aggiornato: si ricarica la pagina
+  // Ritaglio rimasto acceso in Capture One (es. pagina ricaricata mentre era aperto): lo si spegne
+  if (m.cropBorder && !cropMode && !cropBorderLive && !window.__cbFix){ window.__cbFix = 1; cmd("cropBorder", {b:false}); setTimeout(() => window.__cbFix = 0, 3000); }
+  if (m.noDoc){ if (!noDocShown){ noDocShown = true; openLibrary(); } } else noDocShown = false;     // niente aperto in Capture One: Libreria
+  if (!m.variant){ $("#fname").textContent = m.noDoc ? "Nessuna sessione aperta" : "Nessuna immagine selezionata"; $("#shot").textContent = ""; if (!noVar){ noVar = true; dev.classList.add("novar"); } $("#novar").hidden = false; $("#novar").textContent = m.noDoc ? "Nessuna sessione aperta in Capture One: aprila dalla Libreria" : "Seleziona una variante da mostrare"; return; }
+  noVar = false;
+  const changed = m.variant !== variant;
+  variant = m.variant; window.ExpBrowser && ExpBrowser.setCurrent(variant);
+  if (typeof m.ba === "boolean" && m.ba !== compareOn) setCompare(m.ba);
+  const inf = m.info || {};
+  $("#fname").textContent = (m.name || "") + (inf.ext ? "." + inf.ext : "");
+  $("#shot").textContent = [inf.iso, inf.shutter, inf.aperture].filter(Boolean).join(" · ");
+  curLayerName = m.layer || ""; curLayerBg = !!m.layerBg; updatePill();
+  setRating(m.rating || 0); setTag(m.tag || 0);
+  for (const [k, v] of Object.entries(m.adj || {})){
+    if (!changed && recent(k)) continue;
+    cur.adj[k] = v;
+  }
+  cur.dims = m.dims; cur.ratio = m.ratio; cur.orient = m.orient; cur.ratios = m.ratios || cur.ratios || [];
+  if (changed || !recent("__crop")) cur.crop = m.crop;
+  if (changed && variant0 !== null) c1Fit(true);
+  variant0 = m.variant;
+  if (changed){
+    activeStyles = []; cmd("activeStyles"); highlightFilm(true); resetZoom();
+    if (wantVar === variant){ wantVar = null; clearTimeout(wantT); wantT = setTimeout(() => { if (shownVar !== variant && !cropMode && S.live) startPreview(); }, 3200); }
+    const here = frameOK && shownVar === variant;      // il suo fotogramma è arrivato prima di questo messaggio: si tiene
+    if (fitURL && fitURL !== frameURL) URL.revokeObjectURL(fitURL); fitURL = here ? frameURL : null;
+    const first = !frameURL; clearTimeout(thumbT); if (!here) frameOK = false;
+    if (here){} else if (first || !S.live) showThumb(); else thumbT = setTimeout(() => { if (!frameOK) showThumb(); }, 2500);
+    if (tool === "crop") setCropImage();
+    if (tool === "styles") renderStyles();
+  }
+  window.CropImage && CropImage.state(m);
+  refreshPanel();
+}
+
+/* ================= foto: anteprima dal vivo di Capture One ================= */
+const photo = $("#photo");
+let frameOK = false, frameURL = null, thumbT = 0, previewWarned = false, cropMode = false, histoT = 0;
+function startPreview(){ cmd0({t:"photoOnly", on:true}); cmd0({t:"preview", on:true, win:0}); }
+function stopPreview(){ cmd0({t:"preview", on:false}); }
+function showThumb(){ const id = wantVar || variant; if (id && !cropMode){ shownVar = null; photo.src = c1ThumbURL(id, 1600); } }
+let noVar = false, noDocShown = false;     // in Capture One nessuna variante selezionata: niente immagine, solo la scritta
+function onFrame(buf){
+  // fotogramma della foto di prima, arrivato dopo averne scelta un'altra scorrendo: non si mostra
+  const of = frameVar, old = () => !!(leftVar && of === leftVar && of !== (wantVar || variant) && performance.now() - leftAt < 5000 || wantVar && of && of !== wantVar);
+  if (noVar || old()){ cmd0({t:"frameAck"}); return; }
+  const url = URL.createObjectURL(new Blob([buf], {type:"image/jpeg"}));
+  const img = new Image();
+  const z = zoomPending ? nextZ : null; zoomPending = false;      // il primo fotogramma dopo il messaggio è già quello nuovo
+  const done = () => {
+    cmd0({t:"frameAck"});
+    if (cropMode || !S.live || old()){ URL.revokeObjectURL(url); return; }
+    if (z) rebaseZoom(z, img.naturalWidth, img.naturalHeight);
+    (sw && sw.end && wantVar ? side : photo).src = url; shownVar = of;      // a metà scorrimento il fotogramma nuovo va sulla foto che entra
+    const oldFrame = frameURL, oldFit = fitURL;
+    frameURL = url; frameOK = true; if (!c1Zoomed()) fitURL = url;
+    if (z) applyZoom();
+    for (const u of new Set([oldFrame, oldFit])) if (u && u !== frameURL && u !== fitURL) URL.revokeObjectURL(u);
+    if (dev.classList.contains("novar")){ dev.classList.remove("novar"); $("#novar").hidden = true; }
+    if (dev.classList.contains("histo") && performance.now() - histoT > 250){ histoT = performance.now(); drawHisto(img); }
+  };
+  img.src = url;
+  img.decode().then(done, () => { URL.revokeObjectURL(url); cmd0({t:"frameAck"}); });   // decodifica fuori dal disegno: niente scatti
+}
+function onPreviewStatus(m){
+  if (!m.on && m.msg){ frameOK = false; showThumb(); if (!previewWarned){ previewWarned = true; toast("Anteprima dal vivo non disponibile: " + m.msg); } }
+}
+photo.addEventListener("load", () => { if (!frameOK && dev.classList.contains("histo")) drawHisto(photo); });
+
+/* zoom con due dita, doppio tocco per adattare, scorri per cambiare foto, tocco per nascondere l'interfaccia */
+const wrap = $("#photoWrap"), canvasEl = $("#canvas");
+let zm = {s:1, x:0, y:0};
+const zpts = new Map(); let g0 = null, tapT = 0, lastTap = 0;
+// zoom vero: c1z è la parte di foto che si vede nitida in #photo (coordinate 0…1), zm è il ritocco locale del gesto.
+// Sotto c'è #photoUnder, la foto intera allineata al dettaglio: trascinando o rimpicciolendo si vede il resto della foto,
+// poi arriva il dettaglio nitido. Durante i gesti tutto resta dentro lo spazio della foto, senza finire sotto pannelli e barre.
+let c1z = {s:1, x:0, y:0, w:1, h:1}, nextZ = null, zoomWant = null, zoomPending = false, c1zT = 0, variant0 = null;
+let fitURL = null;                     // ultima foto intera ricevuta
+const under = document.createElement("img"); under.id = "photoUnder"; under.alt = ""; wrap.prepend(under);
+function c1Zoomed(){ return c1z.s > 1.03; }
+function zoomIdle(){ return zm.s === 1 && !zm.x && !zm.y; }
+function applyZoom(){
+  if (sw) return;      // si sta scorrendo: la posizione la decide il dito
+  if (zoomIdle()){ wrap.style.transform = ""; wrap.style.clipPath = ""; under.style.display = "none"; return; }
+  wrap.style.transform = `translate(${zm.x}px,${zm.y}px) scale(${zm.s})`;
+  // lo spazio della foto visto dall'interno del riquadro trasformato
+  const A = photoArea(), W = wrap.offsetWidth, H = wrap.offsetHeight, hw = A.vw / 2 / zm.s, hh = A.vh / 2 / zm.s, cx = W / 2 - zm.x / zm.s, cy = H / 2 - zm.y / zm.s;
+  wrap.style.clipPath = `inset(${cy - hh}px ${W - cx - hw}px ${H - cy - hh}px ${cx - hw}px)`;
+  if (c1Zoomed() && fitURL){
+    if (under.src !== fitURL) under.src = fitURL;
+    Object.assign(under.style, {display: "block", left: -c1z.x / c1z.w * 100 + "%", top: -c1z.y / c1z.h * 100 + "%", width: 100 / c1z.w + "%", height: 100 / c1z.h + "%"});
+  } else under.style.display = "none";
+}
+/** Dove sta adesso la foto intera rispetto al centro dello spazio libero. */
+function fullBox(){
+  const w = photo.offsetWidth * zm.s, h = photo.offsetHeight * zm.s;
+  return {w: w / c1z.w, h: h / c1z.h, x: zm.x + ((.5 - c1z.x) / c1z.w - .5) * w, y: zm.y + ((.5 - c1z.y) / c1z.h - .5) * h};
+}
+/** La foto non diventa più piccola di Adatta e non si stacca dai bordi. */
+function clampZoom(){
+  zm.s = Math.max(1 / c1z.s, zm.s);
+  const A = photoArea(), f = fullBox(), mx = Math.max(0, (f.w - A.vw) / 2), my = Math.max(0, (f.h - A.vh) / 2);
+  zm.x += clamp(f.x, -mx, mx) - f.x; zm.y += clamp(f.y, -my, my) - f.y;
+}
+/** È arrivato il dettaglio chiesto: prende il posto di quello vecchio senza spostare quello che si sta guardando. */
+function rebaseZoom(z, nw, nh){
+  const A = photoArea(), f = fullBox(), k = Math.min(1, A.vw / nw, A.vh / nh), W = nw * k, H = nh * k;
+  const hold = zpts.size || c1zT || (zoomWant && performance.now() - zoomWant.at < 1500 && Math.abs(z.s / zoomWant.s - 1) > .02);
+  c1z = z;
+  if (hold){ const s = f.w * z.w / W; zm = {s, x: f.x - ((.5 - z.x) / z.w - .5) * W * s, y: f.y - ((.5 - z.y) / z.h - .5) * H * s}; }
+  else zm = {s:1, x:0, y:0};
+}
+// spazio libero per la foto (senza barre e pannello aperto): la parte ingrandita ha questa forma e lo riempie
+function photoArea(){
+  const c = getComputedStyle(canvasEl), n = v => parseFloat(v) || 0, h = canvasEl.clientHeight - n(c.paddingTop) - n(c.paddingBottom);
+  return {vw: canvasEl.clientWidth - n(c.paddingLeft) - n(c.paddingRight), vh: Math.min(h, n(getComputedStyle(photo).maxHeight) || h)};
+}
+function sendC1Zoom(){
+  c1zT = 0;
+  if (!S.live || cropMode || !frameOK || zpts.size) return;
+  if (Math.abs(zm.s - 1) < 0.02 && Math.hypot(zm.x, zm.y) < 4){ resetZoom(); return; }
+  // punto della foto al centro dello spazio libero
+  const f = fullBox(), s = clamp(c1z.s * zm.s, 1, 16);
+  zoomWant = {s: s <= 1.03 ? 1 : s, at: performance.now()};
+  cmd("zoom", {s, fx: clamp(.5 - f.x / f.w, 0, 1), fy: clamp(.5 - f.y / f.h, 0, 1), ...photoArea()});
+}
+function scheduleC1Zoom(){ clearTimeout(c1zT); c1zT = setTimeout(sendC1Zoom, 120); }
+/** Torna ad Adatta. `now`: subito e senza aspettare il fotogramma (foto cambiata, Ritaglio). */
+function c1Fit(now){
+  clearTimeout(c1zT); c1zT = 0;
+  if (c1Zoomed() || zoomWant && zoomWant.s > 1){ cmd("zoom", {s:1}); zoomWant = {s:1, at: performance.now()}; }
+  if (now === true || !c1Zoomed() || !fitURL){ c1z = {s:1, x:0, y:0, w:1, h:1}; resetZoom(); }
+  else { zm.s = 1 / c1z.s; clampZoom(); applyZoom(); }
+}
+function resetZoom(){ zm = {s:1, x:0, y:0}; applyZoom(); }
+/* ---------- scorrere tra le foto: la foto segue il dito, accanto c'è già la vicina ---------- */
+// wantVar: foto scelta scorrendo, finché Capture One non la conferma. frameVar: di che foto è il prossimo fotogramma.
+// shownVar: foto dell'ultimo fotogramma mostrato (null se si sta guardando la miniatura).
+let wantVar = null, wantT = 0, leftVar = null, leftAt = 0,      // leftVar: foto appena lasciata
+   frameVar = null, shownVar = null, sw = null;
+const side = document.createElement("img"); side.id = "photoSide"; side.alt = ""; side.hidden = true; canvasEl.append(side);
+function swipeSide(d){
+  const i = film.findIndex(f => f.id === (wantVar || variant)), n = i < 0 ? null : film[i + d] || null;
+  sw.d = d; sw.n = n; sw.known = i >= 0; side.hidden = !n;
+  if (!n) return;
+  const c = getComputedStyle(canvasEl), v = k => parseFloat(c[k]) || 0, A = photoArea(), h = canvasEl.clientHeight - v("paddingTop") - v("paddingBottom");
+  Object.assign(side.style, {left: v("paddingLeft") + "px", top: v("paddingTop") + (h - A.vh) / 2 + "px", width: A.vw + "px", height: A.vh + "px"});
+  const u = c1ThumbURL(n.id, 1600); if (side.getAttribute("src") !== u) side.src = u;
+}
+function swipePlace(dx, ms){
+  const D = canvasEl.clientWidth, t = ms ? `transform ${ms}ms cubic-bezier(.2,.8,.3,1)` : "none";
+  wrap.style.transition = t; side.style.transition = t;
+  wrap.style.transform = `translateX(${dx}px)`; side.style.transform = `translateX(${dx + sw.d * D}px)`;
+}
+function swipeMove(dx){
+  if (sw && sw.end) sw.end();                       // scorrimento precedente ancora in corsa: lo si conclude subito
+  if (!sw){ sw = {}; swipeSide(dx < 0 ? 1 : -1); }
+  else if (dx && (dx < 0 ? 1 : -1) !== sw.d) swipeSide(dx < 0 ? 1 : -1);
+  swipePlace(sw.n ? dx : dx * .3);                  // prima o ultima foto: il dito tira, ma la foto oppone resistenza
+}
+function swipeReset(){ sw = null; side.hidden = true; side.style.transition = wrap.style.transition = "none"; applyZoom(); }
+function swipeEnd(dx, dt, cancel){
+  if (!sw) return;
+  const D = canvasEl.clientWidth, me = sw, n = me.n;
+  const go = !cancel && Math.sign(dx) === -me.d && (Math.abs(dx) > D * .22 || (Math.abs(dx) > 30 && Math.abs(dx) / Math.max(1, dt) > .45));
+  if (go && !me.known){ swipeReset(); cmd(me.d > 0 ? "next" : "prev"); return; }      // foto non in elenco: decide Capture One
+  let done = false;
+  const ms = go && n ? 230 : 200;
+  me.end = () => {
+    if (done) return; done = true; clearTimeout(me.t); me.end = null;
+    if (!go || !n){ if (sw === me) swipeReset(); return; }
+    // la miniatura prende il posto della foto; quella accanto resta finché non è davvero disegnata
+    photo.src = shownVar === n.id && frameURL ? frameURL : c1ThumbURL(n.id, 1600);
+    const end = () => { if (sw === me) swipeReset(); };
+    if (me.fast) end(); else photo.decode().then(end, end);
+  };
+  if (go && n){
+    leftVar = wantVar || variant; leftAt = performance.now();
+    wantVar = n.id; shownVar = null; frameOK = false; clearTimeout(thumbT); clearTimeout(wantT);
+    wantT = setTimeout(() => { const ok = wantVar === variant; wantVar = null; if (shownVar !== variant){ if (!ok) showThumb(); if (S.live && !cropMode) startPreview(); } }, 3000);
+    cmd("selectVariant", {s: n.id});
+  }
+  swipePlace(go && n ? -me.d * D : 0, ms);
+  me.t = setTimeout(() => me.end && me.end(), ms + 20);
+}
+canvasEl.addEventListener("pointerdown", e => {
+  if (cropMode && e.target.closest("#cropFrame")) return;
+  canvasEl.setPointerCapture(e.pointerId);
+  zpts.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  if (zpts.size === 1) g0 = {x:e.clientX, y:e.clientY, t:performance.now(), moved:false, multi:false}; else if (g0){ g0.multi = true; if (g0.swipe){ g0.swipe = false; swipeReset(); } }
+});
+canvasEl.addEventListener("pointermove", e => {
+  if (!zpts.has(e.pointerId)) return;
+  const before = [...zpts.values()].map(p => ({...p}));
+  zpts.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  const after = [...zpts.values()];
+  if (g0 && Math.hypot(e.clientX - g0.x, e.clientY - g0.y) > 8) g0.moved = true;
+  if (cropMode) return;
+  if (after.length >= 2){
+    const mid = a => ({x:(a[0].x + a[1].x)/2, y:(a[0].y + a[1].y)/2}), dist = a => Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+    const m0 = mid(before), m1 = mid(after), ratio = dist(after) / Math.max(1, dist(before));
+    const r = wrap.getBoundingClientRect(), Cx = r.left + r.width/2 - zm.x, Cy = r.top + r.height/2 - zm.y;
+    const ns = clamp(zm.s * ratio, 1 / c1z.s, 16 / c1z.s);
+    const Lx = (m0.x - Cx - zm.x) / zm.s, Ly = (m0.y - Cy - zm.y) / zm.s;
+    zm.x = m1.x - Cx - Lx * ns; zm.y = m1.y - Cy - Ly * ns; zm.s = ns;
+    clampZoom(); applyZoom();
+  } else if (zm.s > 1 || c1Zoomed()){ zm.x += after[0].x - before[0].x; zm.y += after[0].y - before[0].y; clampZoom(); applyZoom(); }
+  else if (g0 && !g0.multi && g0.moved){
+    const dx = e.clientX - g0.x, dy = e.clientY - g0.y;
+    if (g0.swipe == null){ g0.swipe = Math.abs(dx) > Math.abs(dy); if (g0.swipe){ if (sw && sw.end){ sw.fast = true; sw.end(); } else if (sw) swipeReset(); g0.sx = e.clientX; } }
+    if (g0.swipe) swipeMove(e.clientX - g0.sx);
+  }
+});
+const zEnd = e => {
+  if (!zpts.has(e.pointerId)) return;
+  zpts.delete(e.pointerId);
+  if (g0 && g0.swipe){ const g = g0; g0 = null; swipeEnd(e.clientX - g.sx, performance.now() - g.t, e.type !== "pointerup"); return; }
+  if (zpts.size || !g0 || e.type !== "pointerup") return;
+  const dx = e.clientX - g0.x, dy = e.clientY - g0.y, dt = performance.now() - g0.t, multi = g0.multi; g0 = null;
+  if (!cropMode && (multi || (Math.hypot(dx, dy) > 8 && (zm.s > 1 || c1Zoomed())))) scheduleC1Zoom();
+  if (multi || cropMode) return;
+  if (Math.hypot(dx, dy) > 8 || dt > 500) return;
+  const now = performance.now();
+  if (now - lastTap < 300){   // doppio tocco: adatta / ingrandisci 2×
+    clearTimeout(tapT); lastTap = 0;
+    if (zm.s > 1 || c1Zoomed()) c1Fit();
+    else { const r = wrap.getBoundingClientRect(), Cx = r.left + r.width/2, Cy = r.top + r.height/2; zm = {s:2.5, x:-(e.clientX - Cx) * 1.5, y:-(e.clientY - Cy) * 1.5}; clampZoom(); applyZoom(); scheduleC1Zoom(); }
+  } else {
+    lastTap = now;
+    tapT = setTimeout(() => { if (!dev.classList.contains("panel-open") || matchMedia("(min-aspect-ratio:1/1)").matches) dev.classList.toggle("chrome-off"); }, 300);
+  }
+};
+canvasEl.addEventListener("pointerup", zEnd); canvasEl.addEventListener("pointercancel", zEnd);
+document.addEventListener("gesturestart", e => e.preventDefault());
+addEventListener("keydown", e => { if (e.target.closest("input,select,textarea")) return; if (e.key === "ArrowRight") cmd("next"); if (e.key === "ArrowLeft") cmd("prev"); });
+
+/* istogramma calcolato dall'anteprima */
+const hcan = document.createElement("canvas"); hcan.width = 160; hcan.height = 107;
+function drawHisto(img){
+  const w = 160, h = Math.max(1, Math.round(160 * (img.naturalHeight || 1) / (img.naturalWidth || 1)));
+  hcan.height = h; const hx = hcan.getContext("2d", {willReadFrequently:true});
+  try { hx.drawImage(img, 0, 0, w, h); } catch(_){ return; }
+  let d; try { d = hx.getImageData(0, 0, w, h).data; } catch(_){ return; }
+  const B = 64, R = new Array(B).fill(0), G = new Array(B).fill(0), Bl = new Array(B).fill(0);
+  for (let i = 0; i < d.length; i += 4){ R[d[i] >> 2]++; G[d[i+1] >> 2]++; Bl[d[i+2] >> 2]++; }
+  const max = Math.max(1, ...R.slice(1, -1), ...G.slice(1, -1), ...Bl.slice(1, -1));
+  const c = $("#hc").getContext("2d"), W = 368, H = 116; c.clearRect(0, 0, W, H);
+  c.globalCompositeOperation = "lighter";
+  [[R, "rgba(255,70,70,.6)"], [G, "rgba(70,220,100,.55)"], [Bl, "rgba(70,130,255,.6)"]].forEach(([a, col]) => {
+    c.fillStyle = col; c.beginPath(); c.moveTo(0, H);
+    a.forEach((v, i) => c.lineTo(i / (B - 1) * W, H - Math.min(1, v / max) * (H - 4)));
+    c.lineTo(W, H); c.fill();
+  });
+  c.globalCompositeOperation = "source-over";
+}
+
+/* ================= cursori ================= */
+const SENS = {fine:0.35, norm:1, fast:1.8};
+function toNorm(c, v){ return c.curve === "log" ? Math.log(v / c.min) / Math.log(c.max / c.min) : (v - c.min) / (c.max - c.min); }
+function fromNorm(c, t){ t = clamp(t, 0, 1); return c.curve === "log" ? c.min * Math.pow(c.max / c.min, t) : c.min + t * (c.max - c.min); }
+function fmt(k, v){ const c = C[k]; if (v == null || isNaN(v)) return "—"; return (c.min < 0 && v > 0 ? "+" : "") + v.toFixed(c.dec) + (c.unit || ""); }
+const val = k => cur.adj[k] ?? C[k]?.def ?? null;
+function sliderHTML(k){
+  const c = C[k]; if (!c) return "";
+  return `<div class="sl" data-k="${k}"><div class="row"><span>${c.label}</span><span class="v">—</span></div>
+    <div class="track${c.grad ? " grad" : ""}"><div class="bar"${c.grad ? ` style="background:${c.grad}"` : ""}></div><div class="mid"></div><div class="fill"></div><div class="knob"></div></div></div>`;
+}
+function layoutSlider(el){
+  const k = el.dataset.k, c = C[k], v = val(k);
+  const knob = el.querySelector(".knob"), fill = el.querySelector(".fill"), mid = el.querySelector(".mid");
+  const z = c.def == null ? null : toNorm(c, c.def);
+  mid.style.display = z == null || z <= 0 || z >= 1 ? "none" : ""; if (z != null) mid.style.left = z * 100 + "%";
+  if (v == null){ knob.style.opacity = .35; knob.style.left = "50%"; fill.style.width = 0; el.querySelector(".v").textContent = "—"; return; }
+  const t = clamp(toNorm(c, v), 0, 1);
+  knob.style.opacity = ""; knob.style.left = t * 100 + "%";
+  const zz = z ?? 0; fill.style.left = Math.min(t, zz) * 100 + "%"; fill.style.width = Math.abs(t - zz) * 100 + "%";
+  el.querySelector(".v").textContent = fmt(k, v);
+  el.classList.toggle("changed", c.def != null && Math.abs(v - c.def) > Math.pow(10, -c.dec) / 2);
+}
+const layoutKey = k => document.querySelectorAll(`.sl[data-k="${k}"]`).forEach(layoutSlider);
+let hudT = 0;
+function hud(k){ const h = $("#hud"); h.textContent = `${C[k].label}  ${fmt(k, val(k))}`; h.classList.add("on"); clearTimeout(hudT); hudT = setTimeout(() => h.classList.remove("on"), 700); }
+const LUMA = {__lumaLow:"low", __lumaHigh:"high", __lumaFLow:"fLow", __lumaFHigh:"fHigh", __lumaRad:"radius", __lumaSens:"sens"};
+const lumaT = {};
+const SPECIAL = {
+  __opacity: v => { lastLocal.__opacity = performance.now(); dirty.set("__opacity", v); },
+  __cropSize: pct => { const [W, H] = cur.dims || [0, 0], c = cur.crop; if (!W || !c) return; lastLocal.__cropSize = performance.now();
+    const a = c[2] / c[3], maxW = Math.min(W, H * a), w = maxW * pct / 100; sendCrop([c[0], c[1], w, w / a]); },
+  __feather: () => {}, __refine: () => {},
+};
+for (const [key, k] of Object.entries(LUMA)) SPECIAL[key] = v => { lastLocal[key] = performance.now(); clearTimeout(lumaT[key]); lumaT[key] = setTimeout(() => cmd("lumaSet", {k, v}), 70); };
+function setVal(k, v){
+  const c = C[k], step = Math.pow(10, -c.dec);
+  v = clamp(Math.round(v / step) * step, c.min, c.max);
+  cur.adj[k] = v; layoutKey(k);
+  if (k.startsWith("__")) SPECIAL[k]?.(v);
+  else { lastLocal[k] = performance.now(); dirty.set(k, v); if (cropMode && window.CropImage) CropImage.touch(); }
+}
+function resetKey(k){
+  if (k === "temperature" || k === "tint"){ cmd("wbShot"); return; }
+  const v = k in RESET_DEF ? RESET_DEF[k] : C[k]?.def;
+  if (v == null) return;
+  if (SEG_OPTS[k]){ cur.adj[k] = v; lastLocal[k] = performance.now(); dirty.set(k, v); return; }
+  setVal(k, v);
+}
+const RESET_DEF = {sharpAmount:180, sharpRadius:0.8, sharpThreshold:1, nrLum:50, nrDetails:50, nrColor:50, splitHHue:0, splitSHue:0,
+  clarityMethod:"Ccln", vignetteMethod:"Cvml", grainType:"Cgtf", flip:"Cfln"};
+let sdrag = null, lastSl = {k:null, t:0};
+$("#pbody").addEventListener("pointerdown", e => {
+  const tr = e.target.closest(".track"); if (!tr || sdrag) return;
+  const el = tr.closest(".sl"), k = el.dataset.k, c = C[k];
+  const v0 = val(k) ?? (c.min + c.max) / 2;
+  sdrag = {el, tr, k, c, id:e.pointerId, x:e.clientX, t:toNorm(c, v0), moved:false};
+  tr.setPointerCapture(e.pointerId); active.add(k); el.classList.add("active"); e.preventDefault();
+});
+$("#pbody").addEventListener("pointermove", e => {
+  if (!sdrag || e.pointerId !== sdrag.id) return;
+  const dx = e.clientX - sdrag.x; sdrag.x = e.clientX;
+  if (!dx) return; sdrag.moved = true;
+  sdrag.t = clamp(sdrag.t + dx / sdrag.tr.clientWidth * SENS[S.sens || "norm"], 0, 1);
+  setVal(sdrag.k, fromNorm(sdrag.c, sdrag.t)); hud(sdrag.k);
+});
+const sEnd = e => {
+  if (!sdrag || e.pointerId !== sdrag.id) return;
+  const {k, el, moved} = sdrag; sdrag = null;
+  active.delete(k); lastLocal[k] = performance.now(); el.classList.remove("active");
+  if (!moved && e.type === "pointerup"){   // doppio tocco sul cursore: valore predefinito
+    const now = performance.now();
+    if (S.dblReset && lastSl.k === k && now - lastSl.t < 320){ resetKey(k); hud(k); lastSl = {k:null, t:0}; }
+    else lastSl = {k, t:now};
+  }
+};
+$("#pbody").addEventListener("pointerup", sEnd); $("#pbody").addEventListener("pointercancel", sEnd);
+
+/* ================= pannelli: stessi strumenti e comandi della modalità tablet ================= */
+const SEG_OPTS = {clarityMethod:"Ccln:Naturale,Cclp:Intensa,Cclt:Neutra,Cclc:Classica", vignetteMethod:"Cvml:Ellittica,CvmO:Circolare,Cvmc:Circolare piena",
+  grainType:"Cgtf:Fine,Cgts:Silver rich,Cgto:Morbida,Cgtc:Cubica,Cgtt:Tabulare,Cgth:Dura", flip:"Cfln:Nessuna,Cflh:Orizzontale,Cflv:Verticale"};
+const SEG_LABEL = {clarityMethod:"Metodo chiarezza", vignetteMethod:"Tipo vignettatura", grainType:"Tipo grana", flip:"Rifletti"};
+const sl = k => ({k});
+const sg = k => ({seg:k});
+const H = html => ({html});
+const chipRow = a => H(`<div class="chips">${a.map(([attr, label]) => `<button class="chip" ${attr}>${label}</button>`).join("")}</div>`);
+const swRow = (label, attr) => H(`<div class="sw"><span>${label}</span><button class="switch" ${attr}></button></div>`);
+const PANELS = {
+  exp: [
+    {t:"Esposizione", items:[chipRow([['data-c="auto"', "Auto"]]), ...["exposure","contrast","brightness","saturation"].map(sl)]},
+    {t:"High Dynamic Range", items:["highlight","shadow","white","black"].map(sl)},
+    {t:"Livelli", closed:true, items:["levelShadow","levelMid","levelHigh"].map(sl)},
+    {t:"Chiarezza", items:[sg("clarityMethod"), sl("clarity"), sl("structure")]},
+    {t:"Dehaze", closed:true, items:[sl("dehaze")]},
+    {t:"Vignettatura", closed:true, items:[sg("vignetteMethod"), sl("vignetting")]},
+  ],
+  wb: [
+    {t:"Bilanciamento del bianco", items:[sl("temperature"), sl("tint"), H(`<button class="bigbtn" data-c="wbShot">Come scattato</button>`)]},
+  ],
+  cb: [
+    {t:"Color Balance", items:[H(`<div class="seg" id="cbZone"></div><div class="wheels"><div class="wheel2" id="wheel"><canvas></canvas><div class="puck"></div></div></div><div class="cbinfo" id="cbInfo"></div><div id="cbLight"></div><p class="note">Trascina sul disco per scegliere tonalità e intensità; doppio tocco per azzerare la zona.</p>`)]},
+  ],
+  ce: [
+    ...CE_CH.map(([n, col], i) => ({t:`<span class="cedot" style="background:${col}"></span>${n}`, closed: i > 0, items:[sl(`ce${i+1}h`), sl(`ce${i+1}s`)]})),
+    {t:"Avanzato e Skin Tone", closed:true, items:[H(`<p class="note">Capture One permette di comandare da fuori solo tonalità e saturazione del Color Editor Base. Luminosità, Avanzato e Skin Tone si regolano sul Mac.</p>`)]},
+  ],
+  curves: [
+    {t:"Curva", items:[H(`<div class="seg" id="curveCh">${[["rgb","RGB"],["luma","Luma"],["red","Rosso"],["green","Verde"],["blue","Blu"]].map(([v, l]) => `<button data-v="${v}">${l}</button>`).join("")}</div>
+      <div class="curvebox" id="curveBox"><canvas id="curveC"></canvas></div><div class="cbinfo" id="curveInfo">Carico la curva…</div>`),
+      chipRow([['data-a="curveReset"', "Azzera canale"], ['data-curvepts="4"', "4 punti"], ['data-curvepts="9"', "9 punti"]]),
+      H(`<p class="note">Tocca dove non c’è un punto per crearne uno lì, come un clic in Capture One. Trascina un punto per spostarlo; doppio tocco lo cancella (gli estremi tornano sulla diagonale). “4 punti” e “9 punti” portano il canale a quel numero di punti mantenendo la forma.</p>`)]},
+  ],
+  det: [
+    {t:"Nitidezza", items:["sharpAmount","sharpRadius","sharpThreshold","sharpHalo"].map(sl)},
+    {t:"Riduzione rumore", items:["nrLum","nrDetails","nrColor","nrPixel"].map(sl)},
+    {t:"Grana", items:[sg("grainType"), sl("grainImpact"), sl("grainGran")]},
+    {t:"Moiré", closed:true, items:[sl("moireAmount"), sl("moirePattern")]},
+  ],
+  fx: [],
+  bw: [
+    {t:"Bianco e nero", items:[swRow("Abilita bianco e nero", 'data-bw'), ...["bwRed","bwYellow","bwGreen","bwCyan","bwBlue","bwMagenta"].map(sl)]},
+    {t:"Toni suddivisi · Alte luci", closed:true, items:[sl("splitHHue"), sl("splitHSat")]},
+    {t:"Toni suddivisi · Ombre", closed:true, items:[sl("splitSHue"), sl("splitSSat")]},
+  ],
+  crop: [
+    {t:"Ritaglio", items:[swRow("Bordo del ritaglio in Capture One", 'data-a="cropBorder"'), H(`<div class="cbinfo" id="cropInfo">—</div>`), sl("__cropSize"),
+      chipRow([['data-a="cropFull"', "Immagine intera"], ['data-c="maxcrop"', "Ritaglio massimo"], ['data-a="cropCenter"', "Centra"]]),
+      H(`<p class="note">Trascina il riquadro sulla foto per spostarlo, gli angoli e i lati per ridimensionarlo.</p>`)]},
+    {t:"Proporzioni", items:[H(`<div class="chips" id="ratios"></div><div class="seg" id="orient"><button data-v="CVol">Orizzontale</button><button data-v="CVop">Verticale</button></div>`)]},
+    {t:"Rotazione e riflessione", items:[sl("rotation"), chipRow([['data-c="rotl"', "↺ 90°"], ['data-c="rotr"', "↻ 90°"]]), sg("flip")]},
+    {t:"Keystone", closed:true, items:["keyVert","keyHorz","keyAmount","keyAspect","keySkew"].map(sl)},
+  ],
+  layers: [
+    {t:"Livelli", items:[H(`<div id="layerList"></div>`), chipRow([['data-a="layerNew"', "+ Nuovo livello"], ['data-a="layerDel"', "Elimina livello"]]), sl("__opacity"),
+      H(`<p class="note">Le regolazioni agiscono sul livello selezionato.</p>`)]},
+    {t:"Nuova maschera", items:[chipRow([['data-masknew="subject"', "Soggetto (AI)"], ['data-masknew="background"', "Sfondo (AI)"], ['data-masknew="full"', "Piena"], ['data-masknew="empty"', "Vuota"]]),
+      H(`<p class="note">Persone (AI): scegli le zone</p><div class="chips" id="peopleAreas">${[["skin","Pelle",1],["face","Viso",1],["brows","Sopracciglia"],["lips","Labbra"],["hair","Capelli"],["iris","Iride"],["sclera","Sclera"],["clothes","Vestiti"]].map(([a, l, on]) => `<button class="chip${on ? " on" : ""}" data-area="${a}">${l}</button>`).join("")}</div>`),
+      swRow("Un livello per ogni zona", 'data-a="peopleSep"'), H(`<button class="bigbtn" data-a="peopleGo">Crea maschera persone</button><p class="note">Le maschere AI richiedono qualche secondo. Pennello e sfumature si disegnano solo sul Mac.</p>`)]},
+    {t:"Maschera del livello", closed:true, items:[chipRow([['data-maskop="invert"', "Inverti"], ['data-maskop="fill"', "Riempi"], ['data-maskop="clear"', "Svuota"]]),
+      sl("__feather"), chipRow([['data-maskop="feather"', "Applica sfumatura"]]), sl("__refine"), chipRow([['data-maskop="refine"', "Applica rifinitura"]])]},
+    {t:"Intervallo di luminosità", closed:true, items:[swRow("Inverti intervallo", 'data-a="lumaInv"'), ...Object.keys(LUMA).map(sl), H(`<p class="note">Non funziona sul livello immagine (Sfondo).</p>`)]},
+  ],
+  tether: [
+    {t:"Fotocamera", items:[H(`<div class="cbinfo" id="camStatus">Cerco la fotocamera…</div><button class="shutter" id="capBtn" disabled title="Scatta"></button>`),
+      chipRow([['data-a="af"', "Autofocus"]]), H(`<div class="cbinfo" id="camMeter"></div>`)]},
+    ...((window.C1Native && window.C1Native.tether) ? [{t:"Camera su iPad", items:[H(`<div class="chips pad"><button class="chip" data-ipadcam>Camera collegata all&#39;iPad</button></div>`)]}] : []),
+    {t:"Impostazioni di scatto", items:[H(`<div class="tiles" id="camProps"><p class="note">Collega una fotocamera in tether per vedere ISO, tempo, diaframma…</p></div>`)]},
+    {t:"Stato", closed:true, items:[H(`<div id="camAttrs"><p class="note">—</p></div>`)]},
+    {t:"Prossimo scatto", closed:true, items:[H(`<label class="field">Nome file<input id="capName" autocomplete="off" autocorrect="off" spellcheck="false"></label>
+      <label class="field">Contatore<input id="capCounter" type="number" inputmode="numeric"></label>
+      <p class="note">Orientamento</p><div class="seg" id="capOrient"><button data-v="-1">Auto</button><button data-v="0">0°</button><button data-v="90">90°</button><button data-v="180">180°</button><button data-v="270">270°</button></div>
+      <p class="note">Regolazioni da applicare</p><div class="chips" id="capAdj"><button class="chip" data-v="CNmd">Predefinite</button><button class="chip" data-v="CNcl">Dall'ultima</button><button class="chip" data-v="CNcp">Dalla selezionata</button><button class="chip" data-v="CNcc">Dagli appunti</button></div>`),
+      swRow("Seleziona il nuovo scatto", 'data-a="capAuto"')]},
+  ],
+  export: [
+  ],
+};
+{ const pick = (arr, t) => arr.find(g => g.t === t);
+  const E = PANELS.exp, D = PANELS.det;
+  PANELS.fx = [pick(E,"Chiarezza"), pick(E,"Dehaze"), pick(E,"Vignettatura"), pick(D,"Grana")].map(g => Object.assign({}, g, {closed: false}));
+  PANELS.fin = [pick(D,"Nitidezza"), pick(D,"Riduzione rumore"), pick(D,"Moiré")];
+  PANELS.exp = E.filter(g => !["Chiarezza","Dehaze","Vignettatura"].includes(g.t));
+  PANELS.base = [...PANELS.wb, ...PANELS.exp, ...PANELS.curves];
+  PANELS.color = [...PANELS.cb, ...PANELS.ce, ...PANELS.bw];
+  delete PANELS.det; }
+function itemHTML(it){
+  if (it.k) return sliderHTML(it.k);
+  if (it.seg){
+    const opts = SEG_OPTS[it.seg].split(",").map(o => o.split(":"));
+    return opts.length > 4 ? `<div class="chips" data-segk="${it.seg}">${opts.map(([v, l]) => `<button class="chip" data-v="${v}">${l}</button>`).join("")}</div>`
+      : `<div class="seg" data-segk="${it.seg}">${opts.map(([v, l]) => `<button data-v="${v}">${l}</button>`).join("")}</div>`;
+  }
+  return it.html || "";
+}
+const groupKeys = g => g.items.map(it => it.k || it.seg).filter(k => k && !k.startsWith("__"));
+let tool = "base";
+const openGroups = JSON.parse(localStorage.getItem("c1hhGroups") || "{}");
+function renderPanel(){
+  $("#ptitle").textContent = TITLES[tool];
+  const body = $("#pbody");
+  if (tool === "styles") body.innerHTML = stylesShell();
+  else if (tool === "custom") body.innerHTML = customHTML();
+  else if (tool === "export") body.innerHTML = `<div id="expPanel"></div>`;   // exportpanel.js, uguale nelle tre modalità
+  else body.innerHTML = (PANELS[tool] || []).map((g, gi) => {
+    const id = tool + ":" + gi, closed = openGroups[id] == null ? g.closed : !openGroups[id];
+    const rst = groupKeys(g).length ? `<button class="rst" data-rst="${gi}" title="Azzera">↺</button>` : "";
+    return `<div class="grp${closed ? " closed" : ""}" data-gid="${id}"><h3>${g.t}${rst}<span class="chev">▾</span></h3><div class="gbody">${g.items.map(itemHTML).join("")}</div></div>`;
+  }).join("");
+  $("#rail").innerHTML = railHTML();
+  setCropMode(tool === "crop" && dev.classList.contains("panel-open"));
+  afterRender();
+  refreshPanel();
+}
+function afterRender(){
+  if (inTool("cb")) renderCB();
+  if (inTool("curves")){ setCurveCh(curveCh); requestAnimationFrame(drawCurve); }
+  if (tool === "layers"){ renderLayers(); }
+  if (tool === "tether" && lastCam) renderCamera(lastCam, true);
+  dev.classList.toggle("panel-full", tool === "export");   // Esporta a pagina intera: resta solo la barra degli strumenti
+  if (tool === "export" && window.ExportPanel) ExportPanel.mount($("#expPanel"));
+  if (tool === "styles") renderStyles();
+}
+function setSeg(sel, v){ const el = typeof sel === "string" ? $(sel) : sel; if (el) [...el.children].forEach(b => b.classList.toggle("on", b.dataset.v === String(v))); }
+/* aggiorna i controlli visibili con lo stato arrivato da Capture One */
+function refreshPanel(){
+  const body = $("#pbody");
+  body.querySelectorAll(".sl").forEach(el => { if (!active.has(el.dataset.k)) layoutSlider(el); });
+  body.querySelectorAll("[data-segk]").forEach(el => setSeg(el, cur.adj[el.dataset.segk]));
+  body.querySelectorAll("[data-bw]").forEach(el => el.classList.toggle("on", !!cur.adj.bw));
+  body.querySelectorAll('[data-a="cropBorder"]').forEach(el => el.classList.toggle("on", cropBorderLive));
+  if (inTool("cb")) renderWheel();
+  if (tool === "crop"){ renderRatios(); renderCrop(); }
+  if (tool === "layers"){ const sel = layers.list[layers.current - 1]; if (sel && !recent("__opacity")){ cur.adj.__opacity = sel.opacity; layoutKey("__opacity"); } }
+  $("#rail").querySelectorAll(".rbtn").forEach(b => b.classList.toggle("dirty", toolChanged(b.dataset.tool)));
+}
+function toolChanged(t){
+  const keys = (PANELS[t] || []).flatMap(g => g.items.map(it => it.k)).filter(k => k && !k.startsWith("__") && C[k]?.def != null);
+  return keys.some(k => cur.adj[k] != null && Math.abs(cur.adj[k] - C[k].def) > Math.pow(10, -C[k].dec) / 2);
+}
+function railHTML(){
+  return TOOLS.map(t => t === "|" ? `<div class="rsep"></div>` :
+    `<button class="rbtn${t[0] === tool ? " on" : ""}" data-tool="${t[0]}" title="${TITLES[t[0]]}">${ICONS[t[0]] || ""}<span class="rlabel">${t[1]}</span><em></em></button>`).join("");
+}
+/* quando si apre uno strumento chiede a Capture One i dati che servono */
+let lastLumaLayer = "";
+function toolOpened(t){
+  if (t === "styles"){ if (!styleTreeData) cmd("styleTree"); cmd("activeStyles"); }
+  if (t === "curves") cmd("curves");
+  if (t === "ce") cmd("colorEditor");
+  if (t === "tether") cmd("camera");
+  if (t === "layers"){ lastLumaLayer = variant + "/" + layers.current; cmd("luma"); }
+}
+setInterval(() => { if (!connected || !dev.classList.contains("panel-open")) return;
+  if (inTool("curves") && curveDrag < 0) cmd("curves"); }, 3000);
+setInterval(() => { if (connected && inTool("ce") && dev.classList.contains("panel-open")) cmd("colorEditor"); }, 2500);
+setInterval(() => { if (connected && tool === "tether" && dev.classList.contains("panel-open")) cmd("camera"); }, 2000);
+
+/* clic nel pannello */
+$("#pbody").addEventListener("click", e => {
+  const t = e.target;
+  const rst = t.closest("[data-rst]");
+  if (rst){ e.stopPropagation(); const g = PANELS[tool][+rst.dataset.rst]; groupKeys(g).forEach(resetKey); refreshPanel(); toast("Strumento azzerato"); return; }
+  const h = t.closest(".grp>h3");
+  if (h){ const gEl = h.parentElement; gEl.classList.toggle("closed"); openGroups[gEl.dataset.gid] = !gEl.classList.contains("closed"); localStorage.setItem("c1hhGroups", JSON.stringify(openGroups));
+    if (inTool("curves")) drawCurve(); if (inTool("cb")) renderWheel(); return; }
+  const v = t.closest(".sl .v");
+  if (v){ const k = v.closest(".sl").dataset.k, c = C[k]; const s = prompt(c.label, (val(k) ?? 0).toFixed(c.dec)); if (s == null) return;
+    const n = parseFloat(s.replace(",", ".")); if (!isNaN(n)) setVal(k, c.curve === "log" ? n : n); return; }
+  const sgb = t.closest("[data-segk] [data-v]");
+  if (sgb){ const k = sgb.parentElement.dataset.segk; cur.adj[k] = sgb.dataset.v; lastLocal[k] = performance.now(); dirty.set(k, sgb.dataset.v); setSeg(sgb.parentElement, sgb.dataset.v); return; }
+  if (t.closest("[data-bw]")){ const on = !cur.adj.bw; cur.adj.bw = on; lastLocal.bw = performance.now(); dirty.set("bw", on); refreshPanel(); return; }
+  const c = t.closest("[data-c]");
+  if (c){ cmd(c.dataset.c); if (c.dataset.c === "auto") toast("Regolazione automatica"); return; }
+  const a = t.closest("[data-a]");
+  if (a && ACTIONS[a.dataset.a]){ ACTIONS[a.dataset.a](a); return; }
+  if (t.closest("[data-curvepts]")){ cmd("curvePoints", {ch:curveCh, n:+t.closest("[data-curvepts]").dataset.curvepts}); return; }
+  const mn = t.closest("[data-masknew]");
+  if (mn){ const s = mn.dataset.masknew; cmd("maskNew", {s}); toast(s === "subject" || s === "background" ? "Creo la maschera AI…" : "Nuovo livello"); return; }
+  const ar = t.closest("[data-area]"); if (ar){ ar.classList.toggle("on"); return; }
+  const mo = t.closest("[data-maskop]");
+  if (mo){ const l = layers.list[layers.current - 1];
+    if (!l || l.kind === "CLbg") return toast("Seleziona prima un livello di regolazione");
+    const s = mo.dataset.maskop; if (s === "clear" && !confirm("Svuotare la maschera del livello?")) return;
+    cmd("maskOp", {s, v: s === "feather" ? (cur.adj.__feather ?? 0) : s === "refine" ? (cur.adj.__refine ?? 0) : 0}); return; }
+  onPanelClick(e);
+});
+const ACTIONS = {
+  cropBorder(){ S.cropBorder = !cropBorderLive; save(); setCropBorder(S.cropBorder); },
+  cropFull(){ const [W, H] = cur.dims || []; if (W) sendCrop([W/2, H/2, W, H]); },
+  cropCenter(){ const [W, H] = cur.dims || []; const c = cur.crop; if (W && c) sendCrop([W/2, H/2, c[2], c[3]]); },
+  curveReset(){ cpts().forEach((q, i) => { q[1] = q[0]; sendPoint(i); }); drawCurve(); },
+  layerNew(){ const n = prompt("Nome del nuovo livello", "Livello " + layers.list.length); if (n != null) cmd("layerNew", {s:n}); },
+  layerDel(){ const l = layers.list[layers.current - 1];
+    if (!l || l.kind === "CLbg") return toast("Il livello immagine non si può eliminare");
+    if (confirm(`Eliminare il livello "${l.name}"?`)) cmd("layerDelete", {v:layers.current}); },
+  peopleSep(a){ a.classList.toggle("on"); },
+  peopleGo(){ const areas = [...document.querySelectorAll("#peopleAreas .on")].map(b => b.dataset.area);
+    if (!areas.length) return toast("Scegli almeno una zona");
+    cmd("maskNew", {s:"people", areas, b: !!$('[data-a="peopleSep"]')?.classList.contains("on")}); toast("Creo la maschera persone…"); },
+  lumaInv(a){ const on = !a.classList.contains("on"); a.classList.toggle("on", on); cmd("lumaSet", {k:"invert", b:on}); },
+  af(){ cmd("autofocus"); },
+  capAuto(a){ cmd("captureSet", {k:"autoSelect", b: !a.classList.contains("on")}); },
+  recipes(){ cmd("recipes"); },
+};
+
+/* ---------- Color Balance ---------- */
+const ZONES = [["Master","Master"],["Shadow","Ombre"],["Mid","Mezzitoni"],["High","Alte luci"]];
+let cbZone = "Mid";
+function hsl(h, s, l){ const k = n => (n + h/30) % 12, a = s * Math.min(l, 1 - l), f = n => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)); return [f(0)*255, f(8)*255, f(4)*255]; }
+function renderCB(){
+  $("#cbZone").innerHTML = ZONES.map(([z, l]) => `<button data-v="${z}" class="${z === cbZone ? "on" : ""}">${l}</button>`).join("");
+  $("#cbLight").innerHTML = cbZone === "Master" ? "" : sliderHTML("cb" + cbZone + "Light");
+  const cv = $("#wheel canvas"), size = cv.width = cv.height = Math.round(200 * devicePixelRatio);
+  const ctx = cv.getContext("2d"), img = ctx.createImageData(size, size), r0 = size / 2;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++){
+    const dx = x - r0 + .5, dy = r0 - y - .5, r = Math.hypot(dx, dy) / r0, i = (y * size + x) * 4;
+    if (r > 1){ img.data[i+3] = 0; continue; }
+    const hue = ((Math.atan2(dy, dx) * 180 / Math.PI) % 360 + 360) % 360;
+    const [R, G, B] = hsl(hue, Math.pow(r, .9) * .85, .42 + .08 * (1 - r));
+    img.data[i] = R; img.data[i+1] = G; img.data[i+2] = B; img.data[i+3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  renderWheel();
+}
+function renderWheel(){
+  const puck = $("#wheel .puck"); if (!puck) return;
+  const hue = cur.adj["cb" + cbZone + "Hue"] || 0, sat = cur.adj["cb" + cbZone + "Sat"] || 0;
+  const a = hue * Math.PI / 180, r = Math.min(1, sat);
+  puck.style.left = (50 + 50 * r * Math.cos(a)) + "%"; puck.style.top = (50 - 50 * r * Math.sin(a)) + "%";
+  const [R, G, B] = hsl(hue, Math.min(1, r * .9), .5); puck.style.background = `rgb(${R|0},${G|0},${B|0})`;
+  $("#cbInfo").textContent = sat < .005 ? ZONES.find(z => z[0] === cbZone)[1] + " · neutro" : `${ZONES.find(z => z[0] === cbZone)[1]} · ${Math.round(hue)}° · ${Math.round(sat * 100)}`;
+  const lk = "cb" + cbZone + "Light"; if (!active.has(lk)) layoutKey(lk);
+}
+let wd = null, wLast = 0;
+$("#pbody").addEventListener("pointerdown", e => {
+  const disc = e.target.closest("#wheel"); if (!disc) return;
+  const kh = "cb" + cbZone + "Hue", ks = "cb" + cbZone + "Sat";
+  const hue = cur.adj[kh] || 0, sat = Math.min(1, cur.adj[ks] || 0), a = hue * Math.PI / 180;
+  wd = {id:e.pointerId, x:e.clientX, y:e.clientY, px:sat * Math.cos(a), py:sat * Math.sin(a), kh, ks, moved:false};
+  disc.setPointerCapture(e.pointerId); active.add(kh); active.add(ks); e.preventDefault();
+});
+$("#pbody").addEventListener("pointermove", e => {
+  if (!wd || e.pointerId !== wd.id) return;
+  const R = $("#wheel").clientWidth / 2, f = SENS[S.sens || "norm"];
+  wd.px += (e.clientX - wd.x) / R * f; wd.py -= (e.clientY - wd.y) / R * f; wd.x = e.clientX; wd.y = e.clientY; wd.moved = true;
+  let r = Math.hypot(wd.px, wd.py); if (r > 1){ wd.px /= r; wd.py /= r; r = 1; }
+  const sat = Math.round(r * 1000) / 1000; cur.adj[wd.ks] = sat; dirty.set(wd.ks, sat); lastLocal[wd.ks] = performance.now();
+  if (r > .001){ const hue = Math.round((((Math.atan2(wd.py, wd.px) * 180 / Math.PI) % 360) + 360) % 360 * 10) / 10; cur.adj[wd.kh] = hue; dirty.set(wd.kh, hue); lastLocal[wd.kh] = performance.now(); }
+  renderWheel();
+});
+const wEnd = e => {
+  if (!wd || e.pointerId !== wd.id) return;
+  const {kh, ks, moved} = wd; wd = null; active.delete(kh); active.delete(ks); lastLocal[kh] = lastLocal[ks] = performance.now();
+  if (!moved && e.type === "pointerup"){ const n = performance.now(); if (n - wLast < 320){ cur.adj[ks] = 0; dirty.set(ks, 0); renderWheel(); wLast = 0; } else wLast = n; }
+};
+$("#pbody").addEventListener("pointerup", wEnd); $("#pbody").addEventListener("pointercancel", wEnd);
+
+/* ---------- curve ---------- */
+let curves = null, curveCh = "rgb", curveDrag = -1, cvLast = 0, cvd = null;
+const CURVE_COLOR = {rgb:"#e9e9ec", luma:"#c8c8c8", red:"#ff5a52", green:"#4cd06a", blue:"#4f8dff"};
+function onCurves(data){ curveAdding = 0; if (curveDrag >= 0 || recent("__curve", 1500)) return; curves = data; drawCurve(); }
+const cpts = () => (curves && curves[curveCh]) || [];
+function setCurveCh(ch){ curveCh = ch; setSeg("#curveCh", ch); drawCurve(); }
+function monotone(p){
+  const n = p.length; if (n < 2) return x => x;
+  const xs = p.map(a => a[0]), ys = p.map(a => a[1]), d = [], m = new Array(n);
+  for (let i = 0; i < n-1; i++) d.push((ys[i+1] - ys[i]) / Math.max(1e-6, xs[i+1] - xs[i]));
+  m[0] = d[0]; m[n-1] = d[n-2];
+  for (let i = 1; i < n-1; i++) m[i] = d[i-1] * d[i] <= 0 ? 0 : (d[i-1] + d[i]) / 2;
+  for (let i = 0; i < n-1; i++){ if (d[i] === 0){ m[i] = m[i+1] = 0; continue; } const a = m[i]/d[i], b = m[i+1]/d[i], h = a*a + b*b; if (h > 9){ const t = 3/Math.sqrt(h); m[i] = t*a*d[i]; m[i+1] = t*b*d[i]; } }
+  return x => {
+    if (x <= xs[0]) return ys[0]; if (x >= xs[n-1]) return ys[n-1];
+    let i = 0; while (x > xs[i+1]) i++;
+    const h = xs[i+1] - xs[i], t = (x - xs[i]) / h, t2 = t*t, t3 = t2*t;
+    return (2*t3 - 3*t2 + 1)*ys[i] + (t3 - 2*t2 + t)*h*m[i] + (-2*t3 + 3*t2)*ys[i+1] + (t3 - t2)*h*m[i+1];
+  };
+}
+function drawCurve(){
+  const box = $("#curveBox"), cv = $("#curveC"); if (!box || !cv) return;
+  const W = Math.round(box.clientWidth * devicePixelRatio); if (!W) return;
+  cv.width = cv.height = W;
+  const g = cv.getContext("2d"), pad = W * .04, Sz = W - 2 * pad, dpr = devicePixelRatio;
+  const X = v => pad + v / 100 * Sz, Y = v => pad + (1 - v / 100) * Sz;
+  g.clearRect(0, 0, W, W);
+  g.strokeStyle = "#ffffff14"; g.lineWidth = 1;
+  for (let i = 1; i < 4; i++){ g.beginPath(); g.moveTo(X(i*25), Y(0)); g.lineTo(X(i*25), Y(100)); g.moveTo(X(0), Y(i*25)); g.lineTo(X(100), Y(i*25)); g.stroke(); }
+  g.strokeStyle = "#ffffff30"; g.strokeRect(X(0), Y(100), Sz, Sz);
+  g.setLineDash([4*dpr, 4*dpr]); g.beginPath(); g.moveTo(X(0), Y(0)); g.lineTo(X(100), Y(100)); g.stroke(); g.setLineDash([]);
+  const p = cpts().slice().sort((a, b) => a[0] - b[0]); if (!p.length){ $("#curveInfo").textContent = curves ? "Nessuna curva" : "Carico la curva…"; return; }
+  const f = monotone(p);
+  g.strokeStyle = CURVE_COLOR[curveCh]; g.lineWidth = 2.4 * dpr; g.beginPath();
+  for (let x = 0; x <= 100; x += .5){ const y = clamp(f(x), 0, 100); x === 0 ? g.moveTo(X(x), Y(y)) : g.lineTo(X(x), Y(y)); } g.stroke();
+  cpts().forEach((q, i) => { g.beginPath(); g.arc(X(q[0]), Y(q[1]), (i === curveDrag ? 10 : 7.5) * dpr, 0, 7);
+    g.fillStyle = i === curveDrag ? "#f5a524" : "#111"; g.fill(); g.lineWidth = 2 * dpr; g.strokeStyle = i === curveDrag ? "#f5a524" : CURVE_COLOR[curveCh]; g.stroke(); });
+  const sel = curveDrag >= 0 ? cpts()[curveDrag] : null;
+  $("#curveInfo").textContent = sel ? `Ingresso ${sel[0].toFixed(1)} → Uscita ${sel[1].toFixed(1)}` : `${cpts().length} punti`;
+}
+function sendPoint(i){ const q = cpts()[i]; lastLocal.__curve = performance.now(); dirty.set(`__cv|${curveCh}|${i+1}`, [q[0], q[1]]); }
+/* tocco sulla curva dove non c'è un punto: Capture One ne crea uno lì, come un clic sullo strumento Curva.
+   Doppio tocco su un punto interno: lo toglie. */
+let curveAdding = 0, cvHold = 0, cvHoldAt = null;
+function curveTapAdd(x, y){
+  if (x <= 0.5 || x >= 99.5 || y < -3 || y > 103 || performance.now() - curveAdding < 4000) return false;
+  const P = cpts();
+  if (!P.length || P.some(q => Math.abs(q[0] - x) < 1)) return false;
+  if (P.length >= 16){ toast("Al massimo 16 punti per curva"); return true; }
+  y = Math.min(100, Math.max(0, y)); curveAdding = performance.now();
+  P.push([x, y]); P.sort((a, b) => a[0] - b[0]);
+  cmd("curveAdd", {ch: curveCh, x, y}); drawCurve(); return true;
+}
+function curveDblTap(i){
+  // doppio tocco su un punto: lo cancella (gli estremi invece tornano sulla diagonale)
+  const P = cpts(), order = P.map((a, k) => k).sort((a, b) => P[a][0] - P[b][0]), k = order.indexOf(i);
+  if (k <= 0 || k >= P.length - 1){ const q = P[i]; q[1] = q[0]; sendPoint(i); return false; }
+  P.splice(i, 1); cmd("curveDel", {ch: curveCh, i}); return true;
+}
+function cvHoldStart(i, e){
+  clearTimeout(cvHold); cvHoldAt = {x: e.clientX, y: e.clientY};
+  const P = cpts(), order = P.map((a, k) => k).sort((a, b) => P[a][0] - P[b][0]), k = order.indexOf(i);
+  if (k <= 0 || k >= P.length - 1) return;     // gli estremi restano
+  cvHold = setTimeout(() => { cvHoldAt = null; curveDrag = -1; P.splice(i, 1); cmd("curveDel", {ch: curveCh, i}); drawCurve(); toast("Punto tolto"); }, 650);
+}
+addEventListener("pointermove", e => { if (cvHoldAt && Math.hypot(e.clientX - cvHoldAt.x, e.clientY - cvHoldAt.y) > 6){ clearTimeout(cvHold); cvHoldAt = null; } }, true);
+addEventListener("pointerup", () => { clearTimeout(cvHold); cvHoldAt = null; }, true);
+addEventListener("pointercancel", () => { clearTimeout(cvHold); cvHoldAt = null; }, true);
+
+$("#pbody").addEventListener("pointerdown", e => {
+  const box = e.target.closest("#curveBox"); if (!box) return;
+  const r = box.getBoundingClientRect(), pad = r.width * .04, Sz = r.width - 2 * pad;
+  const x = (e.clientX - r.left - pad) / Sz * 100, y = (1 - (e.clientY - r.top - pad) / Sz) * 100;
+  let best = -1, bd = 1e9; cpts().forEach((q, i) => { const d = Math.hypot(q[0] - x, q[1] - y); if (d < bd){ bd = d; best = i; } });
+  curveDrag = bd < 14 ? best : -1;
+  if (curveDrag < 0 && curveTapAdd(x, y)){ cvLast = 0; return; }
+  const now = performance.now();
+  if (curveDrag >= 0 && now - cvLast < 300 && curveDblTap(curveDrag)){ curveDrag = -1; cvLast = 0; drawCurve(); return; }
+  cvLast = now;
+  if (curveDrag >= 0){ cvd = {id:e.pointerId, x:e.clientX, y:e.clientY}; box.setPointerCapture(e.pointerId); active.add("__curve"); e.preventDefault(); }
+  drawCurve();
+});
+$("#pbody").addEventListener("pointermove", e => {
+  if (!cvd || e.pointerId !== cvd.id || curveDrag < 0) return;
+  const Sz = $("#curveBox").clientWidth * .92, P = cpts(), q = P[curveDrag], f = SENS[S.sens || "norm"];
+  const order = P.map((a, i) => i).sort((a, b) => P[a][0] - P[b][0]), k = order.indexOf(curveDrag);
+  const lo = k > 0 ? P[order[k-1]][0] + .5 : 0, hi = k < order.length - 1 ? P[order[k+1]][0] - .5 : 100;
+  q[0] = clamp(q[0] + (e.clientX - cvd.x) / Sz * 100 * f, lo, hi); q[1] = clamp(q[1] - (e.clientY - cvd.y) / Sz * 100 * f, 0, 100);
+  cvd.x = e.clientX; cvd.y = e.clientY; sendPoint(curveDrag); drawCurve();
+});
+const cvEnd = e => { if (!cvd || e.pointerId !== cvd.id) return; cvd = null; curveDrag = -1; active.delete("__curve"); lastLocal.__curve = performance.now(); drawCurve(); };
+$("#pbody").addEventListener("pointerup", cvEnd); $("#pbody").addEventListener("pointercancel", cvEnd);
+
+/* ---------- ritaglio sulla foto ---------- */
+// crop di Capture One: [centroX, centroY, larghezza, altezza] in pixel, origine in basso a sinistra
+let cropBorderLive = false;
+function setCropBorder(on){ if (on === cropBorderLive) return; cropBorderLive = on; cmd("cropBorder", {b:on}); refreshPanel(); }
+function setCropImage(){
+  // la cornice compare insieme alla foto intera: prima c'è ancora quella ritagliata
+  if (!window.CropImage || !CropImage.ready()) $("#cropFrame").style.visibility = "hidden";
+  window.CropImage && CropImage.open();
+}
+function setCropMode(on){
+  if (on === cropMode){ if (on) renderCrop(); return; }
+  cropMode = on; dev.classList.toggle("cropping", on); c1Fit(true);
+  if (on){ if (S.live) stopPreview(); setCropImage(); if (S.cropBorder) setCropBorder(true); renderCrop(); }
+  else { photo.style.aspectRatio = ""; photo.style.objectFit = ""; if (cropBorderLive) setCropBorder(false); if (frameURL && frameOK) photo.src = frameURL; else showThumb(); if (S.live) startPreview(); }
+}
+function clampCrop(c){
+  const [W, H] = cur.dims || [0, 0]; if (!W) return c;
+  let [cx, cy, w, h] = c; w = Math.min(w, W); h = Math.min(h, H);
+  cx = clamp(cx, w/2, W - w/2); cy = clamp(cy, h/2, H - h/2);
+  return [cx, cy, w, h].map(Math.round);
+}
+function renderCrop(){
+  const [W, H] = cur.dims || [0, 0], c = cur.crop, fr = $("#cropFrame"), info = $("#cropInfo");
+  if (!W || !c || c.length < 4){ fr.style.display = "none"; if (info) info.textContent = "—"; return; }
+  fr.style.display = "";
+  const [cx, cy, w, h] = c;
+  fr.style.left = (cx - w/2) / W * 100 + "%"; fr.style.top = (H - cy - h/2) / H * 100 + "%";
+  fr.style.width = w / W * 100 + "%"; fr.style.height = h / H * 100 + "%"; fr.style.right = fr.style.bottom = "auto";
+  if (info) info.textContent = `${Math.round(w)} × ${Math.round(h)} px · ${(w/h).toFixed(3)}${cur.ratio ? " · " + cur.ratio : ""}`;
+  const maxW = Math.min(W, H * w / h);
+  if (!recent("__cropSize")){ cur.adj.__cropSize = Math.round(w / maxW * 100); layoutKey("__cropSize"); }
+}
+function sendCrop(c){ cur.crop = clampCrop(c); lastLocal.__crop = performance.now(); dirty.set("__crop", cur.crop); renderCrop(); }
+const ratioLocked = () => !!cur.ratio && !/libero|unconstrained|free|nessun|custom|personaliz/i.test(cur.ratio);
+let cd = null;
+$("#cropFrame").addEventListener("pointerdown", e => {
+  const [W, H] = cur.dims || [0, 0], c = cur.crop; if (!W || !c || cd) return;
+  e.stopPropagation(); e.preventDefault();
+  const h = e.target.dataset.h || "move";
+  const l = c[0] - c[2]/2, r = c[0] + c[2]/2, t = H - c[1] - c[3]/2, b = t + c[3];
+  cd = {id:e.pointerId, h, x:e.clientX, y:e.clientY, l, t, r, b, raw:{l, t, r, b}, a:c[2]/c[3], lock:ratioLocked(), k: W / photo.clientWidth};
+  $("#cropFrame").setPointerCapture(e.pointerId); active.add("__crop"); $("#cropFrame").classList.add("active");
+});
+$("#cropFrame").addEventListener("pointermove", e => {
+  if (!cd || e.pointerId !== cd.id) return;
+  const [W, H] = cur.dims, dx = (e.clientX - cd.x) * cd.k, dy = (e.clientY - cd.y) * cd.k; cd.x = e.clientX; cd.y = e.clientY;
+  const h = cd.h;
+  if (h === "move"){ const c = cur.crop; sendCrop([c[0] + dx, c[1] - dy, c[2], c[3]]); return; }
+  const min = Math.max(W, H) * .04;
+  let {l, t, r, b} = cd.raw;
+  if (h.includes("w")) l += dx; if (h.includes("e")) r += dx; if (h.includes("n")) t += dy; if (h.includes("s")) b += dy;
+  cd.raw = {l, t, r, b};
+  l = Math.max(0, Math.min(l, r - min)); r = Math.min(W, Math.max(r, l + min));
+  t = Math.max(0, Math.min(t, b - min)); b = Math.min(H, Math.max(b, t + min));
+  if (cd.lock){
+    const a = cd.a; let w = r - l, hh = b - t;
+    if (h === "n" || h === "s"){ w = hh * a; const cx = (cd.l + cd.r)/2; l = cx - w/2; r = cx + w/2; }
+    else if (h === "e" || h === "w"){ hh = w / a; const cy = (cd.t + cd.b)/2; t = cy - hh/2; b = cy + hh/2; }
+    else { if (w / a > hh) hh = w / a; else w = hh * a; if (h.includes("w")) l = r - w; else r = l + w; if (h.includes("n")) t = b - hh; else b = t + hh; }
+    if (l < -.5 || t < -.5 || r > W + .5 || b > H + .5) return;
+  }
+  sendCrop([(l + r)/2, H - (t + b)/2, r - l, b - t]);
+});
+const cdEnd = e => { if (!cd || e.pointerId !== cd.id) return; cd = null; active.delete("__crop"); lastLocal.__crop = performance.now(); $("#cropFrame").classList.remove("active"); };
+$("#cropFrame").addEventListener("pointerup", cdEnd); $("#cropFrame").addEventListener("pointercancel", cdEnd);
+let lastRatios = "";
+function renderRatios(){
+  const box = $("#ratios"); if (!box) return;
+  const list = cur.ratios || [], key = JSON.stringify(list) + cur.ratio;
+  if (key !== lastRatios || !box.innerHTML){ lastRatios = key;
+    box.innerHTML = list.map(r => `<button class="chip${r === cur.ratio ? " on" : ""}" data-r="${esc(r)}">${esc(r)}</button>`).join("") || `<span class="note">—</span>`; }
+  setSeg("#orient", cur.orient);
+}
+function onPanelClick(e){
+  const r = e.target.closest("#ratios [data-r]"); if (r){ cmd("ratio", {s:r.dataset.r}); return; }
+  const o = e.target.closest("#orient [data-v]"); if (o){ cmd("orient", {s:o.dataset.v}); return; }
+  const z = e.target.closest("#cbZone [data-v]"); if (z){ cbZone = z.dataset.v; renderCB(); return; }
+  const ch = e.target.closest("#curveCh [data-v]"); if (ch){ setCurveCh(ch.dataset.v); return; }
+  const eye = e.target.closest("[data-eye]"); if (eye){ e.stopPropagation(); const i = +eye.dataset.eye; cmd("layerEnable", {v:i, b:!layers.list[i-1].enabled}); return; }
+  const lr = e.target.closest("[data-li]"); if (lr){ cmd("layerSelect", {v:+lr.dataset.li}); return; }
+  const co = e.target.closest("#capOrient [data-v]"); if (co){ cmd("captureSet", {k:"orientation", v:+co.dataset.v}); return; }
+  const ca = e.target.closest("#capAdj [data-v]"); if (ca){ cmd("captureSet", {k:"adjSource", s:ca.dataset.v}); return; }
+  const cap = e.target.closest("#capBtn"); if (cap){ cmd("capture"); toast("Scatto inviato"); return; }
+  onStyleClick(e) || onCustomClick(e);
+}
+
+/* ---------- livelli ---------- */
+const KIND = {CLbg:"Immagine", CLnm:"Regolazione", CLcl:"Clonazione", CLhl:"Correzione", CLfl:"Riempito", CLsm:"Maschera soggetto", CLbm:"Maschera sfondo"};
+function renderLayers(){
+  const box = $("#layerList"); if (box){
+    box.innerHTML = layers.list.map((l, i) => `<div class="layer${i+1 === layers.current ? " on" : ""}" data-li="${i+1}">
+      <i class="lt"${variant ? ` style="background-image:url('${c1ThumbURL(variant, 200)}')"` : ""}></i>
+      <div>${esc(l.name)}<small>${KIND[l.kind] || ""}${l.kind !== "CLbg" ? " · " + l.opacity + "%" : ""}</small></div>
+      ${l.kind !== "CLbg" ? `<button class="switch${l.enabled ? " on" : ""}" data-eye="${i+1}"></button>` : ""}</div>`).join("") || `<p class="note">—</p>`;
+  }
+  renderStyleLayers();
+  const sel = layers.list[layers.current - 1];
+  if (sel && !recent("__opacity")){ cur.adj.__opacity = sel.opacity; layoutKey("__opacity"); }
+}
+function onLuma(m){
+  for (const [key, k] of Object.entries(LUMA)) if (m[k] != null && !recent(key)){ cur.adj[key] = m[k]; layoutKey(key); }
+  if (m.invert != null) $('[data-a="lumaInv"]')?.classList.toggle("on", !!m.invert);
+}
+
+/* ---------- tether ---------- */
+const CAM_LABEL = {iso:"ISO", shutter:"Tempo", aperture:"Diaframma", ev:"Compensazione", wb:"Bil. bianco", program:"Programma", format:"Formato", metering:"Esposimetro", flash:"Flash"};
+let camSig = "", lastCam = null;
+function renderCamera(m, force){
+  lastCam = m; if (!$("#camStatus")) return;
+  $("#camStatus").textContent = m.connected ? m.name : "Nessuna fotocamera collegata in tether a Capture One.";
+  $("#capBtn").disabled = !m.connected;
+  $("#camMeter").textContent = m.meter ? "Esposimetro: " + m.meter : "";
+  const sig = JSON.stringify(m.props || {});
+  if ((force || sig !== camSig) && !$("#camProps").contains(document.activeElement)){
+    camSig = sig; const pr = m.props || {};
+    $("#camProps").innerHTML = Object.keys(pr).length ? Object.entries(pr).map(([k, p]) => `<label class="tile"><small>${CAM_LABEL[k] || k}</small>
+      <select data-cam="${k}">${(p.options.length ? p.options : [p.value]).map(o => `<option${o === p.value ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`).join("")
+      : `<p class="note">Collega una fotocamera in tether per vedere ISO, tempo, diaframma…</p>`;
+  }
+  $("#camAttrs").innerHTML = (m.attributes || []).length ? m.attributes.map(a => `<div class="kv"><span>${esc(a.name)}</span><span>${esc(a.value)}</span></div>`).join("")
+    : (m.lastFile ? `<div class="kv"><span>Ultimo scatto</span><span>${esc(m.lastFile.split("/").pop())}</span></div>` : `<p class="note">—</p>`);
+  if (document.activeElement !== $("#capName")) $("#capName").value = m.nameFormat || "";
+  // l'app per iPad impara il formato dei nomi di Capture One (provini della sessione locale)
+  if (window.C1Native && typeof m.nameFormat === "string" && m.nameFormat !== window.__c1fmt) { window.__c1fmt = m.nameFormat; window.C1Native.send({t: "nameFormat", v: m.nameFormat}); }
+  if (document.activeElement !== $("#capCounter")) $("#capCounter").value = m.counter ?? "";
+  setSeg("#capOrient", m.orientation); setSeg("#capAdj", m.adjSource);
+  $('[data-a="capAuto"]')?.classList.toggle("on", !!m.autoSelect);
+}
+$("#pbody").addEventListener("change", e => {
+  const s = e.target.closest("[data-cam]"); if (s){ cmd("camSet", {k:s.dataset.cam, s:s.value}); return; }
+  if (e.target.id === "capName") cmd("captureSet", {k:"nameFormat", s:e.target.value});
+  if (e.target.id === "capCounter") cmd("captureSet", {k:"counter", v:+e.target.value});
+});
+
+/* ---------- esporta ---------- */
+const setTxt = (id, msg, err) => { const el = $(id); if (!el) return; el.textContent = msg; el.classList.toggle("err", !!err); };
+// pressione lunga sulla foto: Salva S / M / L / su File (copysel.js)
+addEventListener("DOMContentLoaded", () => { if (window.c1QuickSave){ c1QuickSave.init({cmd, current: () => variant, picked: () => window.ExpBrowser ? ExpBrowser.ids() : []}); c1QuickSave.attach($("#canvas")); } });   // copysel.js arriva dopo
+
+/* ---------- prima / dopo ---------- */
+let compareOn = false, baT = 0, baHeld = false;
+const ba = $("#bBA");
+function setCompare(on){ compareOn = on; ba.classList.toggle("on", on); dev.classList.toggle("before", on); }
+// Prima/Dopo: un tocco lo accende e resta acceso, un altro tocco lo spegne
+ba.addEventListener("click", () => { const on = !compareOn; setCompare(on); cmd("beforeafter", {b:on}); });
+
+/* ---------- valutazione, etichetta, pellicola ---------- */
+const TAGS = ["transparent","#e5484d","#f2994a","#f2d94e","#46b65b","#3b82f6","#e86fb5","#9b6cf0"];
+let rating = 0, tagv = 0;
+$("#stars").innerHTML = [1,2,3,4,5].map(i => `<button data-r="${i}">★</button>`).join("");
+$("#tags").innerHTML = TAGS.slice(1).map((c, i) => `<button style="background:${c}" data-t="${i+1}"></button>`).join("");
+function setRating(r){ rating = r; $("#stars").querySelectorAll("button").forEach(x => x.classList.toggle("on", +x.dataset.r <= r)); }
+function setTag(t){ tagv = t; $("#tags").querySelectorAll("button").forEach(x => x.classList.toggle("on", +x.dataset.t === t)); }
+$("#stars").addEventListener("click", e => { const b = e.target.closest("[data-r]"); if (!b) return; const r = +b.dataset.r === rating ? 0 : +b.dataset.r; setRating(r); cmd("rating", {v:r}); });
+$("#tags").addEventListener("click", e => { const b = e.target.closest("[data-t]"); if (!b) return; const t = +b.dataset.t === tagv ? 0 : +b.dataset.t; setTag(t); cmd("tag", {v:t}); });
+function renderFilm(){
+  $("#film").innerHTML = film.length ? film.map(f => `<button class="fitem${f.id === variant ? " on" : ""}" data-id="${esc(f.id)}" title="${esc(f.name)}">
+    <img loading="lazy" src="${c1ThumbURL(f.id, 200)}" alt="">${f.rating ? `<b>${"★".repeat(f.rating)}</b>` : ""}${f.tag ? `<i style="background:${TAGS[f.tag]}"></i>` : ""}</button>`).join("")
+    : `<div class="fempty">${C1Filter.emptyNote(0)}</div>`;
+  highlightFilm(false);
+}
+function highlightFilm(scroll){
+  let el = null;
+  $("#film").querySelectorAll(".fitem").forEach(b => { const on = b.dataset.id === variant; b.classList.toggle("on", on); if (on) el = b; });
+  const i = film.findIndex(f => f.id === variant); $("#fcount").textContent = film.length ? `${i < 0 ? "–" : i + 1} / ${film.length}${C1Filter.hidden ? " · filtro Mac" : ""}` : ""; $("#fcount").title = C1Filter.macNote();
+  if (scroll && el && dev.classList.contains("film-open")) el.scrollIntoView({inline:"center", block:"nearest", behavior:"smooth"});
+}
+$("#film").addEventListener("click", e => { const b = e.target.closest(".fitem"); if (b && b.dataset.id !== variant) cmd("selectVariant", {s:b.dataset.id}); });
+
+/* ---------- barra superiore e colonna strumenti ---------- */
+$("#rail").addEventListener("click", e => {
+  const b = e.target.closest("[data-tool]"); if (!b) return;
+  if (b.dataset.tool === tool && dev.classList.contains("panel-open")){ dev.classList.remove("panel-open"); setCropMode(false); $("#rail").innerHTML = railHTML(); refreshPanel(); return; }
+  tool = b.dataset.tool; dev.classList.add("panel-open"); dev.classList.remove("chrome-off"); renderPanel(); toolOpened(tool);
+});
+$("#pclose").onclick = () => { dev.classList.remove("panel-open"); setCropMode(false); };
+$("#pReset").onclick = () => {
+  if (tool === "curves") return ACTIONS.curveReset();
+  if (tool === "cb"){ ZONES.forEach(([z]) => { resetKey("cb" + z + "Sat"); cur.adj["cb" + z + "Sat"] = 0; dirty.set("cb" + z + "Sat", 0); if (z !== "Master") resetKey("cb" + z + "Light"); }); renderWheel(); return toast("Color Balance azzerato"); }
+  const keys = (PANELS[tool] || []).flatMap(groupKeys);
+  if (!keys.length) return;
+  if (!confirm(`Azzerare ${TITLES[tool]}?`)) return;
+  if (inTool("cb")) ZONES.forEach(([z]) => { resetKey("cb" + z + "Sat"); cur.adj["cb" + z + "Sat"] = 0; dirty.set("cb" + z + "Sat", 0); if (z !== "Master") resetKey("cb" + z + "Light"); });
+  keys.forEach(resetKey); if (tool === "crop") ACTIONS.cropFull(); refreshPanel(); toast("Strumento azzerato");
+};
+$("#bFilm").onclick = () => { dev.classList.toggle("film-open"); $("#bFilm").classList.toggle("on", dev.classList.contains("film-open")); highlightFilm(true); };
+$("#bHisto").onclick = () => { dev.classList.toggle("histo"); $("#bHisto").classList.toggle("on", dev.classList.contains("histo")); drawHisto(photo); };
+$("#bUndo").onclick = () => cmd("undo");
+$("#bRedo").onclick = () => cmd("redo");
+$("#bCopy").onclick = () => copySel.open();
+$("#bApply").onclick = () => copySel.apply();
+function goTablet(){ stopPreview(); toast("Passaggio alla Console…"); setTimeout(() => location.href = "/", 400); }
+$("#bMore").onclick = e => { e.stopPropagation(); dev.classList.toggle("menu-open"); $("#bMore").classList.toggle("on", dev.classList.contains("menu-open")); };
+addEventListener("click", e => { if (!e.target.closest("#menu") && !e.target.closest("#bMore")){ dev.classList.remove("menu-open"); $("#bMore").classList.remove("on"); } });
+$("#menu").onclick = e => {
+  const b = e.target.closest("[data-m]"); if (!b) return;
+  dev.classList.remove("menu-open"); $("#bMore").classList.remove("on");
+  const m = b.dataset.m;
+  if (m === "tablet") goTablet();
+  if (m === "nuova"){ stopPreview(); setTimeout(() => location.href = "/handheld-nuova.html", 300); }
+  if (m === "settings") openSettings();
+  if (m === "auto"){ cmd("auto"); toast("Regolazione automatica"); }
+  if (m === "reset" && confirm("Azzerare tutte le regolazioni della foto?")){ cmd("reset"); toast("Regolazioni azzerate"); }
+  if (m === "home" && window.C1Native) window.C1Native.changeMac();
+  if (m === "reconnect"){ toast("Ricollegamento al Mac…"); try { ws.close(); } catch(_){} }
+};
+if (window.C1Native) $("#mHome").hidden = false;
+$("#offline button").onclick = () => { if (window.C1Native) window.C1Native.changeMac(); else location.reload(); };
+
+/* ================= Stili: cartelle di Capture One, con preferiti, recenti e prova ================= */
+let activeStyles = [], styleTreeData = null, stylePath = [], flatStyles = [];
+const LS = k => JSON.parse(localStorage.getItem(k) || "[]");
+let favs = new Set(LS("c1favs")), recents = LS("c1recent");
+let stylePaths = JSON.parse(localStorage.getItem("c1stylePaths") || "{}");   // nome → cartella esatta (nomi ripetuti in RNI)
+const FOLDER_SVG = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" opacity=".85"/></svg>`;
+const RNI_RE = /\((Std|Fuji|NikonSony|JPEG)( grainy)?( Lite)?\)$/;
+function styleVisible(name, path){
+  if (path.some(f => S.folders[f] === false)) return false;
+  if (path.some(f => /^RNI/i.test(f))){
+    const m = name.match(RNI_RE);
+    if (m){
+      if (S.rniBrand !== "all" && m[1] !== S.rniBrand) return false;
+      if (S.rniGrainy === "grainy" && !m[2]) return false;
+      if (S.rniGrainy === "clean" && m[2]) return false;
+    }
+  }
+  return true;
+}
+function flatten(node, path, out){ (node.styles || []).forEach(n => out.push({name:n, path})); (node.folders || []).forEach(f => flatten(f, path.concat(f.name), out)); }
+function countStyles(n, path){ return (n.styles || []).filter(s => styleVisible(s, path)).length + (n.folders || []).filter(f => S.folders[f.name] !== false).reduce((a, f) => a + countStyles(f, path.concat(f.name)), 0); }
+function nodeAt(path){ let n = {folders:styleTreeData || [], styles:[]}; for (const p of path) n = (n.folders || []).find(f => f.name === p) || {folders:[], styles:[]}; return n; }
+function setStyleTree(tree){ styleTreeData = tree; flatStyles = []; tree.forEach(t => flatten(t, [t.name], flatStyles)); if (tool === "styles") renderStyles(); if (dev.classList.contains("settings-open") && sec === "sty") renderSettings(); }
+function styleCmd(n, p){ p = p || stylePaths[n] || []; if (p.length){ stylePaths[n] = p; localStorage.setItem("c1stylePaths", JSON.stringify(stylePaths)); } cmd("styleToggle", {s:n, p}); }
+function remember(n){ recents = [n, ...recents.filter(x => x !== n)].slice(0, 12); localStorage.setItem("c1recent", JSON.stringify(recents)); }
+function stylesShell(){
+  return `<div class="ssearch"><input id="styleSearch" type="search" placeholder="Cerca tra gli stili…" autocomplete="off" autocorrect="off" spellcheck="false"></div>
+    <div id="stylePrev" hidden><span id="stylePrevName"></span><button class="chip on" id="stylePrevKeep">Applica</button><button class="chip" id="stylePrevCancel">Annulla</button></div>
+    <div id="styleLayers"></div><div id="styleSections"></div>`;
+}
+function styleItem(n, sub, path){
+  const pa = path ? ` data-path="${esc(JSON.stringify(path))}"` : "";
+  return `<div class="sitem${activeStyles.includes(n) ? " act" : ""}"><button class="sn" data-style="${esc(n)}"${pa}><span>${esc(n)}</span>${sub ? `<small>${esc(sub)}</small>` : ""}</button>
+    <button class="lay" data-slayer="${esc(n)}" title="Applica su un nuovo livello" aria-label="Su nuovo livello"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></button><button class="fav${favs.has(n) ? " on" : ""}" data-fav="${esc(n)}">★</button></div>`;
+}
+// Nomi lunghi delle cartelle RNI: "RNI FILMS 5 - Pro (Nikon & Sony) infrared (grainy)" → "infrared (grainy)".
+// Cambia solo come si vede: il percorso vero resta quello di Capture One.
+function shortFolder(n){ const m = /^RNI FILMS \d+ - (?:Pro|Lite) \(([^)]+)\)(?: (.+))?$/i.exec(n || ""); return m ? (m[2] || m[1]) : n; }
+// Preferiti e Recenti su una riga scorrevole: tocca per attivare, tieni premuto per provare
+function styleStrip(label, names){
+  return `<div class="sstrip"><span class="sstl">${label}</span><div class="sscroll">${names.map(n => `<button class="chip${activeStyles.includes(n) ? " on" : ""}" data-style="${esc(n)}">${esc(n)}</button>`).join("")}</div></div>`;
+}
+let styleAnchor = null;   // ultimo stile toccato: dopo il ridisegno resta dov'era
+document.addEventListener("pointerdown", e => { const b = e.target.closest("#styleSections .slist [data-style]"); styleAnchor = b ? b.dataset.style : null; }, true);
+function renderStyles(){
+  const sc = $("#pbody"), y0 = sc.scrollTop;
+  const pick = () => styleAnchor ? document.querySelector(`#styleSections .slist [data-style="${CSS.escape(styleAnchor)}"]`) : null;
+  const a0 = pick(), t0 = a0 ? a0.getBoundingClientRect().top : 0;
+  renderStylesIn();
+  sc.scrollTop = y0;
+  const a1 = a0 && pick(); if (a1) sc.scrollTop += a1.getBoundingClientRect().top - t0;
+}
+function renderStylesIn(){
+  const box = $("#styleSections"); if (!box) return;
+  const q = ($("#styleSearch")?.value || "").trim().toLowerCase();
+  if (!styleTreeData){ box.innerHTML = `<p class="note pad">Carico gli stili…</p>`; return; }
+  let html = "";
+  if (q){
+    const words = q.split(/\s+/);
+    const hits = flatStyles.filter(s => styleVisible(s.name, s.path) && words.every(w => s.name.toLowerCase().includes(w)));
+    html = `<p class="note pad">${hits.length} risultati${hits.length > 300 ? " (primi 300)" : ""}</p><div class="slist">${hits.slice(0, 300).map(h => styleItem(h.name, h.path.join(" › "), h.path)).join("")}</div>`;
+  } else {
+    if (activeStyles.length) html += `<div class="sact"><span class="sstl">Attivo</span><div class="sscroll">${activeStyles.map(n => `<button class="chip on" data-style="${esc(n)}">${esc(n)} ✕</button>`).join("")}</div>${activeStyles.length > 1 ? `<button class="chip" data-clearstyles>Tutti ✕</button>` : ""}</div>`;
+    if (!stylePath.length){
+      if (favs.size) html += styleStrip("★", [...favs]);
+      if (recents.length) html += styleStrip("Recenti", recents);
+    }
+    const node = nodeAt(stylePath);
+    const folders = (node.folders || []).filter(f => S.folders[f.name] !== false), styles = (node.styles || []).filter(n => styleVisible(n, stylePath));
+    html += `<div class="crumbs"><button data-crumb="0">Stili</button>${stylePath.map((p, i) => `<span>›</span><button data-crumb="${i+1}">${esc(shortFolder(p))}</button>`).join("")}</div>
+      <div class="slist">${folders.map(f => `<button class="folder" data-folder="${esc(f.name)}">${FOLDER_SVG}<span>${esc(shortFolder(f.name))}</span><em>${countStyles(f, stylePath.concat(f.name))}</em><b>›</b></button>`).join("")}
+      ${styles.map(n => styleItem(n, "", stylePath)).join("")}</div>
+      ${!folders.length && !styles.length ? `<p class="note pad">Cartella vuota${(node.styles || []).length ? " (gli stili sono nascosti dai filtri in Impostazioni › Stili)" : ""}</p>` : ""}`;
+  }
+  box.innerHTML = html;
+  renderStyleLayers();
+}
+function renderStyleLayers(){
+  const box = $("#styleLayers"); if (!box || box.contains(document.activeElement) && document.activeElement.type === "range") return;
+  const L = layers.list.map((l, i) => ({...l, i:i+1})).filter(l => l.name.startsWith("Stile: "));
+  box.innerHTML = L.length ? `<div class="shdr">Stili su livello</div>${L.map(l => `<div class="slrow"><button class="switch${l.enabled ? " on" : ""}" data-lyr-en="${l.i}"></button>
+    <span>${esc(l.name.slice(7))}</span><input type="range" min="1" max="100" value="${l.opacity}" data-lyr-op="${l.i}"><em>${l.opacity}%</em></div>`).join("")}` : "";
+}
+let opT = 0;
+$("#pbody").addEventListener("input", e => {
+  if (e.target.id === "styleSearch"){ renderStyles(); return; }
+  const r = e.target.closest("[data-lyr-op]"); if (!r) return;
+  r.nextElementSibling.textContent = r.value + "%";
+  const now = performance.now(); if (now - opT < 60) return; opT = now;
+  cmd("layerOpacity", {v:+r.dataset.lyrOp, o:+r.value});
+});
+$("#pbody").addEventListener("change", e => { const r = e.target.closest("[data-lyr-op]"); if (r) cmd("layerOpacity", {v:+r.dataset.lyrOp, o:+r.value}); });
+/* prova: tieni premuto uno stile → applicato in prova, poi Applica o Annulla */
+let trial = null, trialPrev = null, pressT = 0, suppressClick = false;
+$("#pbody").addEventListener("pointerdown", e => {
+  const b = e.target.closest("#styleSections [data-style]"); if (!b || !S.trialHold) return;
+  b.classList.add("pressing"); clearTimeout(pressT);
+  pressT = setTimeout(() => { b.classList.remove("pressing"); suppressClick = true; startTrial(b.dataset.style, b.dataset.path ? JSON.parse(b.dataset.path) : null); }, 450);
+});
+["pointerup", "pointercancel", "pointerleave"].forEach(ev => $("#pbody").addEventListener(ev, () => { clearTimeout(pressT); document.querySelectorAll(".pressing").forEach(x => x.classList.remove("pressing")); }, true));
+$("#pbody").addEventListener("scroll", () => clearTimeout(pressT), true);
+function startTrial(n, path){
+  if (trial && trial !== n) cancelTrial();
+  if (activeStyles.includes(n)){ toast("Lo stile è già attivo"); return; }
+  trialPrev = activeStyles.find(x => x !== n) || null; trial = n;
+  styleCmd(n, path);
+  $("#stylePrevName").textContent = "In prova: " + n; $("#stylePrev").hidden = false;
+}
+function endTrial(){ trial = null; if ($("#stylePrev")) $("#stylePrev").hidden = true; }
+function cancelTrial(){ if (trial){ if (trialPrev) styleCmd(trialPrev); else cmd("styleToggle", {s:trial}); } trialPrev = null; endTrial(); }
+function onStyleClick(e){
+  if (tool !== "styles") return false;
+  if (suppressClick){ suppressClick = false; return true; }
+  const t = e.target;
+  if (t.closest("#stylePrevKeep")){ if (trial) remember(trial); endTrial(); return true; }
+  if (t.closest("#stylePrevCancel")){ cancelTrial(); return true; }
+  const en = t.closest("[data-lyr-en]"); if (en){ const on = !en.classList.contains("on"); en.classList.toggle("on", on); cmd("layerEnable", {v:+en.dataset.lyrEn, b:on}); return true; }
+  if (t.closest("[data-clearstyles]")){ cmd("styleClearAll"); return true; }
+  const crumb = t.closest("[data-crumb]"); if (crumb){ stylePath = stylePath.slice(0, +crumb.dataset.crumb); renderStyles(); return true; }
+  const fo = t.closest("[data-folder]"); if (fo){ stylePath.push(fo.dataset.folder); renderStyles(); $("#pbody").scrollTop = 0; return true; }
+  const f = t.closest("[data-fav]");
+  if (f){ const n = f.dataset.fav; favs.has(n) ? favs.delete(n) : favs.add(n); localStorage.setItem("c1favs", JSON.stringify([...favs])); f.classList.toggle("on"); return true; }
+  const ly = t.closest("[data-slayer]"); if (ly){ const n = ly.dataset.slayer; cmd("styleLayer", {s:n}); toast("Stile su nuovo livello: " + n); remember(n); return true; }
+  const b = t.closest("[data-style]"); if (!b) return false;
+  const n = b.dataset.style, on = activeStyles.includes(n);
+  styleCmd(n, b.dataset.path ? JSON.parse(b.dataset.path) : null); toast((on ? "Disattivato: " : "Attivato: ") + n); if (!on) remember(n);
+  return true;
+}
+
+/* ================= La mia pagina (stessa disposizione della modalità tablet) ================= */
+let layout = Object.assign({items:[], hiddenTabs:[], hiddenGroups:[]}, JSON.parse(localStorage.getItem("c1layout") || "{}"));
+let editing = false;
+const keyLabel = k => C[k]?.label || SEG_LABEL[k] || k;
+const keyGroup = k => { for (const t of Object.keys(PANELS)) for (const g of PANELS[t]) if (groupKeys(g).includes(k)) return g.t; return ""; };
+function customHTML(){
+  const head = `<div class="chips pad"><button class="chip${editing ? " on" : ""}" data-cust="edit">${editing ? "Fine" : "Modifica pagina"}</button></div>`;
+  if (editing){
+    const sel = layout.items.map((k, i) => `<div class="edrow"><span>${k.startsWith("g:") ? "Strumento intero" : esc(keyLabel(k))}<small>${k.startsWith("g:") ? "visibile nella Console" : esc(keyGroup(k))}</small></span>
+      <button data-up="${i}" ${i ? "" : "disabled"}>↑</button><button data-down="${i}" ${i < layout.items.length - 1 ? "" : "disabled"}>↓</button><button data-del="${i}">✕</button></div>`).join("");
+    const add = TOOLS.filter(t => t !== "|" && PANELS[t[0]]).map(([t, label]) => {
+      const keys = PANELS[t].flatMap(groupKeys); if (!keys.length) return "";
+      return `<details class="edgroup"><summary>${label}</summary>${keys.map(k => `<div class="edrow"><span>${k.startsWith("g:") ? "Strumento intero" : esc(keyLabel(k))}<small>${k.startsWith("g:") ? "visibile nella Console" : esc(keyGroup(k))}</small></span>
+        <button class="${layout.items.includes(k) ? "on" : ""}" data-add="${k}">${layout.items.includes(k) ? "✓" : "+"}</button></div>`).join("")}</details>`;
+    }).join("");
+    return head + `<div class="grp"><h3>Nella mia pagina</h3><div class="gbody">${sel || `<p class="note">Aggiungi i controlli dall'elenco qui sotto.</p>`}</div></div>
+      <div class="grp"><h3>Aggiungi controlli</h3><div class="gbody">${add}</div></div>`;
+  }
+  if (!layout.items.length) return head + `<p class="note pad">La pagina è vuota. Parti da uno schema e poi cambialo come vuoi. È la stessa pagina della Console.</p>
+    <div class="ctplrow">${TEMPLATES.map((T, i) => `<button class="ctplc" data-tpl="${i}"><b>${esc(T.n)}</b><span>${esc(T.d)}</span></button>`).join("")}</div>`;
+  const secs = custSecs(), named = secs.filter(s => s.t && s.items.length);
+  const idx = named.length >= 2 ? `<div class="chips pad cindex">${named.map(s => `<button class="chip${s.closed ? " cdim" : ""}" data-cjump="${s.i}">${esc(s.t)}</button>`).join("")}</div>` : "";
+  const blocksOf = items => { const blocks = [];
+    items.filter(k => !k.startsWith("g:")).forEach(k => { const t = keyGroup(k); if (!blocks.length || blocks[blocks.length - 1].t !== t) blocks.push({t, keys:[]}); blocks[blocks.length - 1].keys.push(k); });
+    return blocks.map(b => `<div class="grp"><h3>${esc(b.t)}</h3><div class="gbody">${b.keys.map(k => C[k] ? sliderHTML(k) : SEG_OPTS[k] ? `<p class="note">${esc(keyLabel(k))}</p>` + itemHTML({seg:k}) : "").join("")}</div></div>`).join(""); };
+  return head + idx + secs.map(s => {
+    const n = s.items.filter(k => !k.startsWith("g:")).length; if (!n) return "";
+    const name = s.t || (secs.length > 1 ? "Senza titolo" : "");
+    return `<div class="csec${s.closed ? " closed" : ""}" data-sec="${s.i}">${name ? `<button class="csech" data-ctog="${s.i}"><b>›</b><span>${esc(name)}</span><small>${n}</small></button>` : ""}${s.closed ? "" : blocksOf(s.items)}</div>`;
+  }).join("");
+}
+// sezioni della Console (titolo, ordine, chiusa/aperta), lette come elenchi; i controlli aggiunti qui vanno nell'ultima
+function custSecs(){
+  const raw = Array.isArray(layout.secs) && layout.secs.length ? layout.secs : [{t: "", items: layout.items}];
+  const out = raw.map((sc, i) => { let items = sc.items;
+    if (!Array.isArray(items)){ const cols = sc.cols || [], n = Math.max(0, ...cols.map(c => c.length)); items = []; for (let r = 0; r < n; r++) cols.forEach(c => { if (c[r]) items.push(c[r]); }); }
+    return {t: sc.t || "", closed: !!sc.closed, i, items: items.filter(k => layout.items.includes(k))}; });
+  const have = new Set(out.flatMap(s => s.items)); out[out.length - 1].items.push(...layout.items.filter(k => !have.has(k)));
+  return out;
+}
+const TEMPLATES = [
+  {n: "Ritratto", d: "Luce, pelle, rifiniture", secs: [
+    {t: "Luce", items: ["exposure", "contrast", "highlight", "shadow", "temperature", "tint"]},
+    {t: "Pelle", items: ["ce2h", "ce2s", "ce1h", "ce1s", "saturation"]},
+    {t: "Finale", items: ["clarity", "structure", "vignetting", "sharpAmount"]}]},
+  {n: "Moda", d: "Contrasto, colore, texture", secs: [
+    {t: "Luce", items: ["exposure", "contrast", "brightness", "highlight", "shadow", "white", "black"]},
+    {t: "Colore", items: ["temperature", "tint", "saturation", "splitHHue", "splitHSat", "splitSHue", "splitSSat"]},
+    {t: "Texture", items: ["clarity", "structure", "dehaze", "grainImpact", "grainGran"]}]},
+  {n: "Rapido", d: "Gli otto cursori essenziali", secs: [
+    {t: "Essenziali", items: ["exposure", "contrast", "highlight", "shadow", "temperature", "tint", "saturation", "clarity"]}]},
+];
+function onCustomClick(e){
+  if (tool !== "custom") return false;
+  const b = e.target.closest("button"); if (!b) return false;
+  const it = layout.items;
+  if (b.dataset.cust === "edit") editing = !editing;
+  else if (b.dataset.tpl != null){ const T = TEMPLATES[+b.dataset.tpl]; layout.secs = T.secs.map(s => ({t: s.t, items: s.items.filter(k => C[k])})); layout.items = layout.secs.flatMap(s => s.items); toast("Pagina «" + T.n + "» pronta"); }
+  else if (b.dataset.ctog != null){ const i = +b.dataset.ctog; if (!Array.isArray(layout.secs) || !layout.secs[i]) layout.secs = custSecs().map(s => ({t: s.t, items: s.items})); layout.secs[i].closed = !layout.secs[i].closed; }
+  else if (b.dataset.cjump != null){ const i = +b.dataset.cjump; if (layout.secs[i]?.closed){ layout.secs[i].closed = false; localStorage.setItem("c1layout", JSON.stringify(layout)); renderPanel(); }
+    const el = document.querySelector(`#pbody .csec[data-sec="${i}"]`), pb = $("#pbody"); if (el) pb.scrollTo({top: pb.scrollTop + el.getBoundingClientRect().top - pb.getBoundingClientRect().top - 4, behavior: "smooth"}); return true; }
+  else if (b.dataset.add){ const k = b.dataset.add; it.includes(k) ? it.splice(it.indexOf(k), 1) : it.push(k); }
+  else if (b.dataset.up){ const i = +b.dataset.up; [it[i-1], it[i]] = [it[i], it[i-1]]; }
+  else if (b.dataset.down){ const i = +b.dataset.down; [it[i+1], it[i]] = [it[i], it[i+1]]; }
+  else if (b.dataset.del){ it.splice(+b.dataset.del, 1); }
+  else return false;
+  const open = [...document.querySelectorAll("#pbody details[open] > summary")].map(x => x.textContent), y = $("#pbody").scrollTop;
+  localStorage.setItem("c1layout", JSON.stringify(layout)); renderPanel();
+  document.querySelectorAll("#pbody details > summary").forEach(x => { if (open.includes(x.textContent)) x.parentElement.open = true; });
+  $("#pbody").scrollTop = y;
+  return true;
+}
+
+/* ================= Impostazioni ================= */
+const SI = (c, path) => `<i style="background:${c}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${path}</svg></i>`;
+const SECTIONS = [
+  {id:"conn", t:"Connessione", ic:SI("#34c759",'<path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/>')},
+  {id:"ui",   t:"Interfaccia", ic:SI("#3d8bff",'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>')},
+  {id:"prev", t:"Anteprima",   ic:SI("#af52de",'<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3"/>')},
+  {id:"ctl",  t:"Comandi",     ic:SI("#ff9f0a",'<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>')},
+  {id:"sty",  t:"Stili",       ic:SI("#ff375f",'<path d="M4 20l9-9"/><path d="M15 4l1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/>')},
+  {id:"adv",  t:"Informazioni",ic:SI("#8e8e93",'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>')}
+];
+let sec = "conn";
+const segS = (k, opts) => `<div class="seg">${opts.map(([v, l]) => `<button class="${String(S[k]) === v ? "on" : ""}" data-sk="${k}" data-sv="${v}">${l}</button>`).join("")}</div>`;
+const swS = k => `<button class="switch${S[k] ? " on" : ""}" data-sw="${k}"></button>`;
+const row = (label, ctrl, sub) => `<div class="srow"><span>${label}${sub ? `<small>${sub}</small>` : ""}</span>${ctrl}</div>`;
+const grp = (title, rows, foot) => `<div class="sgrp"><h4>${title}</h4><div class="scard2">${rows.join("")}</div>${foot ? `<div class="sfoot">${foot}</div>` : ""}</div>`;
+function styleFolderList(){
+  const out = []; (styleTreeData || []).forEach(t => { out.push([t.name, 0]); (t.folders || []).forEach(f => out.push([f.name, 1])); });
+  return out;
+}
+function secBody(id){
+  if (id === "conn") return [
+    grp("Mac", [row("Bridge", `<span class="val">${esc(location.host || "—")}</span>`),
+      row("Stato", connected ? `<span class="val ok">● Collegato</span>` : `<span class="val warn">● Non collegato</span>`),
+      row("Capture One", c1 ? `<span class="val ok">Aperto</span>` : `<span class="val warn">Non aperto</span>`),
+      row("Latenza", `<span class="val">${latency != null ? latency + " ms" : "—"}</span>`),
+      row("Ricollega", `<button class="link" data-act="reconnect">Ricollega</button>`)]),
+    grp("Altri Mac", [row("Cambia Mac", `<button class="link" data-act="changeMac">Scegli</button>`, window.C1Native ? "Torna all'elenco dei Mac trovati in rete, dove puoi anche scrivere un indirizzo a mano" : "Disponibile nell'app CaptureMaster per iPad")]),
+    grp("Sicurezza", [row("Questo dispositivo", `<button class="danger" data-act="forget">Dimentica</button>`, "Cancella il PIN salvato: al prossimo collegamento verrà chiesto di nuovo")])
+  ].join("");
+  if (id === "ui") return [
+    grp("Modalità", [row("All'avvio", segS("mode", [["last","Ultima usata"],["tablet","Console"],["handheld","Handheld"],["auto","Automatica"]]), "Ultima usata: riparte dalla modalità in cui eri. Automatica: Console in orizzontale, handheld in verticale"),
+      row("Aspetto handheld", segS("hhLook", [["sliders","Cursori"],["wheels","Wheels"]]), "Cursori: la prima versione, con i cursori (grafica tipo Lightroom). Wheels: come Capture One per iPad, con le manopole e la ghiera"),
+      row("Passa ora alla Console", `<button class="link" data-act="tablet">Passa</button>`)], "Puoi cambiare modalità in qualsiasi momento dal menu ⋯ in alto."),
+    grp("Disposizione", [row("Colonna strumenti", segS("railSide", [["left","Sinistra"],["right","Destra"]]), "In verticale gli strumenti restano in basso"),
+      row("Contrasto", segS("contrast", [["std","Standard"],["hi","Alto"]])), row("Dimensione testo", segS("text", [["s","Piccolo"],["m","Medio"],["l","Grande"]]))]),
+  ].join("");
+  if (id === "prev") return [
+    grp("Foto", [row("Anteprima dal vivo", swS("live"), "La foto arriva dalla finestra di Capture One con le regolazioni. Spenta: miniatura del file, senza regolazioni")]),
+    grp("Ritaglio", [row("Bordo del ritaglio in Capture One", swS("cropBorder"), "Quando apri Ritaglio, Capture One mostra anche la parte esclusa")]),
+    grp("Prima / dopo", [row("Vista", segS("baMode", [["full","Intera"],["split","Divisa"]]), "Visualizza › Modalità Prima/Dopo di Capture One. Tocca il pulsante per alternare, tienilo premuto per vedere il prima")])
+  ].join("");
+  if (id === "ctl") return [
+    grp("Cursori", [row("Doppio tocco per azzerare", swS("dblReset")), row("Sensibilità", segS("sens", [["fine","Fine"],["norm","Normale"],["fast","Rapida"]]), "Quanto si muove il valore trascinando")]),
+    grp("Gesti sulla foto", [row("Due dita", `<span class="val">Zoom</span>`), row("Doppio tocco", `<span class="val">Adatta / 2,5×</span>`), row("Scorri a destra o sinistra", `<span class="val">Foto precedente / successiva</span>`), row("Un tocco", `<span class="val">Nasconde i comandi</span>`)])
+  ].join("");
+  if (id === "sty"){
+    const fl = styleFolderList();
+    return [
+      grp("Cartelle visibili", fl.length ? fl.map(([f, d]) => row(`<label class="fold" style="padding-left:${d * 22}px"><input type="checkbox" data-fold="${esc(f)}" ${S.folders[f] !== false ? "checked" : ""}>${esc(f)}</label>`, "")) : [row("Apri lo strumento Stili per caricare le cartelle", "")]),
+      grp("RNI", [row("Versione", segS("rniBrand", [["all","Tutte"],["Std","Std"],["Fuji","Fuji"],["NikonSony","Nikon/Sony"],["JPEG","JPEG"]]), "Mostra solo gli stili RNI di quella versione"),
+        row("Grana", segS("rniGrainy", [["both","Tutte"],["grainy","Con grana"],["clean","Senza"]]))]),
+      grp("Comportamento", [row("Usati di recente", `<button class="danger" data-act="clearRecent">Svuota</button>`)])
+    ].join("");
+  }
+  if (id === "adv") return [
+    grp("CaptureMaster", [row("Modalità", `<span class="val">Handheld</span>`), row("App", `<span class="val">${window.C1Native ? "CaptureMaster per iPad" : "Browser"}</span>`), row("Bridge", `<span class="val">${esc(location.host || "—")}</span>`)]),
+    grp("Diagnostica", [row("Ultimo errore", `<span class="val" style="max-width:60%;text-align:right;white-space:normal">${esc(lastErr || "Nessuno")}</span>`), row("Anteprima dal vivo", `<span class="val">${frameOK ? "Attiva" : S.live ? "In attesa" : "Spenta"}</span>`)])
+  ].join("");
+}
+function renderSettings(){
+  $("#snav").innerHTML = `<h2>Impostazioni</h2>` + SECTIONS.map(x => `<button class="${x.id === sec ? "on" : ""}" data-sec="${x.id}">${x.ic}${x.t}<span class="chev">›</span></button>`).join("");
+  $("#stitle").textContent = SECTIONS.find(x => x.id === sec).t;
+  $("#sbody").innerHTML = secBody(sec);
+}
+function openSettings(){ dev.classList.add("settings-open"); $("#sheet").classList.remove("detail"); if (!styleTreeData) cmd("styleTree"); renderSettings(); }
+$("#snav").onclick = e => { const b = e.target.closest("[data-sec]"); if (!b) return; sec = b.dataset.sec; $("#sheet").classList.add("detail"); renderSettings(); };
+$("#sback").onclick = () => $("#sheet").classList.remove("detail");
+$("#sdone").onclick = () => dev.classList.remove("settings-open");
+$("#settings").onclick = e => { if (e.target.id === "settings") dev.classList.remove("settings-open"); };
+$("#sbody").onclick = e => {
+  const sg2 = e.target.closest("[data-sk]"), sw = e.target.closest("[data-sw]"), act = e.target.closest("[data-act]");
+  if (sg2){ const k = sg2.dataset.sk; S[k] = sg2.dataset.sv; save(); renderSettings(); settingChanged(k);
+    if (k === "hhLook"){ const p = S.hhLook === "wheels" ? "/handheld-nuova.html" : "/handheld.html"; if (location.pathname !== p){ stopPreview(); toast("Cambio aspetto…"); setTimeout(() => location.replace(p), 300); } } }
+  if (sw){ const k = sw.dataset.sw; S[k] = !S[k]; save(); renderSettings(); settingChanged(k); }
+  if (!act) return;
+  const a = act.dataset.act;
+  if (a === "tablet") goTablet();
+  if (a === "changeMac"){ if (window.C1Native) window.C1Native.changeMac(); else toast("Disponibile nell'app per iPad"); }
+  if (a === "reconnect"){ toast("Ricollegamento al Mac…"); try { ws.close(); } catch(_){} }
+  if (a === "forget" && confirm("Dimenticare il PIN su questo dispositivo?")){ document.cookie = "c1pin=; max-age=0; path=/"; location.reload(); }
+  if (a === "custom"){ dev.classList.remove("settings-open"); tool = "custom"; editing = true; dev.classList.add("panel-open"); renderPanel(); }
+  if (a === "clearRecent"){ recents = []; localStorage.setItem("c1recent", "[]"); toast("Recenti svuotati"); if (tool === "styles") renderStyles(); }
+};
+$("#sbody").onchange = e => { const f = e.target.dataset.fold; if (f != null){ S.folders[f] = e.target.checked; save(); if (tool === "styles") renderStyles(); } };
+function settingChanged(k){
+  if (k === "live"){ if (S.live) startPreview(); else { stopPreview(); frameOK = false; showThumb(); } }
+  if (k === "baMode") cmd("beforeafterMode", {s:S.baMode});
+  if (k === "cropBorder" && cropMode) setCropBorder(S.cropBorder);
+  if (["rniBrand","rniGrainy"].includes(k) && tool === "styles") renderStyles();
+}
+applySettings();
+
+/* ---------- libreria: cataloghi e sessioni dal Mac ---------- */
+const LIC = {
+  catalog:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="4" y="4" width="13" height="13" rx="2"/><path d="M8 20h10a2 2 0 0 0 2-2V8"/></svg>',
+  session:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13.5" r="3"/></svg>',
+  recent:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  all:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+  mac:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
+  disk:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="18" height="12" rx="2.5"/><circle cx="17" cy="12" r="1.2" fill="currentColor"/></svg>'
+};
+let LIB = null, lsrc = "recent", lkind = "all", pendingOpen = null;
+const ago = iso => { if (!iso) return ""; const d = (Date.now() - new Date(iso)) / 864e5;
+  return d < 1 ? "oggi" : d < 2 ? "ieri" : d < 30 ? Math.floor(d) + " giorni fa" : new Date(iso).toLocaleDateString("it-IT", {day:"numeric", month:"short", year:"numeric"}); };
+const isCur = it => LIB && LIB.current && LIB.current.name === it.name && (LIB.current.kind === "catalog") === (it.kind === "catalog");
+window.onSessionOpened = () => { dev.classList.remove("library-open"); LIB = null; };
+function openLibrary(){ dev.classList.add("library-open"); if (!LIB) requestLibrary(); else renderLibrary(); }
+function requestLibrary(){ const w = window.hws; if (w && w.readyState === 1) w.send(JSON.stringify({t:"cmd", c:"libraryList"})); else $("#llist").innerHTML = `<div class="lempty">Non collegato al Mac</div>`; }
+function renderLibrary(){
+  const items = LIB.items, locs = [...new Set(items.map(i => i.loc))];
+  const onlineLoc = l => items.some(i => i.loc === l && i.online);
+  const cnt = f => items.filter(f).length;
+  const src = (id, ic, label, n, off) => `<button class="${lsrc===id?"on":""}${off?" off":""}" data-src="${id}">${ic}<span>${label}</span><em>${off?"scollegato":n}</em></button>`;
+  $("#lsrc").innerHTML = `<h4>Libreria</h4>` + src("recent", LIC.recent, "Recenti", Math.min(12, cnt(i => i.date))) + src("all", LIC.all, "Tutti", items.length)
+    + `<h4>Posizioni</h4>` + locs.map(l => src("loc:" + l, ["Immagini","Scrivania","Documenti","Inizio","Mac"].includes(l) ? LIC.mac : LIC.disk, l, cnt(i => i.loc === l), !onlineLoc(l))).join("");
+  const q = $("#lq").value.trim().toLowerCase();
+  let list = items.filter(i => (lkind === "all" || i.kind === lkind) && (!q || i.name.toLowerCase().includes(q) || i.path.toLowerCase().includes(q)));
+  if (lsrc === "recent" && !q) list = list.filter(i => i.date).slice(0, 12);
+  else if (lsrc.startsWith("loc:")) list = list.filter(i => i.loc === lsrc.slice(4));
+  const card = i => `<button class="lcard ${i.kind}${i.online?"":" off"}${isCur(i)?" cur":""}" data-path="${i.path.replace(/"/g,"&quot;")}">
+      <span class="ic">${LIC[i.kind]}</span><div><b>${i.name}${isCur(i)?'<span class="badge">Aperto</span>':""}</b>
+      <small>${i.kind === "catalog" ? "Catalogo" : "Sessione"} · ${i.loc}</small><small>${i.online ? (ago(i.date) ? "Usato " + ago(i.date) : "") : "Disco non collegato"}</small></div></button>`;
+  const filt = `<div class="lfilters">${chips(["Tutti","Cataloghi","Sessioni"], ["all","catalog","session"].indexOf(lkind)).replace(/data-chip/g, "data-lkind")}<span class="grow"></span><small>${list.length} elementi</small></div>`;
+  let body;
+  if (!list.length) body = `<div class="lempty">Nessun catalogo o sessione${q ? ` per «${q}»` : ""}</div>`;
+  else if (lsrc === "all" && !q){ body = locs.map(l => { const g = list.filter(i => i.loc === l); return g.length ? `<div class="lsec">${l}</div><div class="lgrid">${g.map(card).join("")}</div>` : ""; }).join(""); }
+  else body = `<div class="lgrid">${list.map(card).join("")}</div>`;
+  // Capture One chiuso: la libreria si vede lo stesso, e si può aprire il programma da qui
+  const off = !c1 ? `<div class="lc1off"><span>Capture One è chiuso sul Mac. Tocca un catalogo per aprirlo direttamente, oppure</span><button class="chip" data-openc1>Apri Capture One</button></div>` : "";
+  $("#llist").innerHTML = off + filt + body;
+}
+$("#llist").addEventListener("click", e => { if (e.target.closest("[data-openc1]")){ e.stopPropagation(); cmd("openC1"); } }, true);
+$("#bLib").onclick = openLibrary;
+$("#lclose").onclick = () => dev.classList.remove("library-open");
+$("#lreload").onclick = () => { $("#llist").innerHTML = `<div class="lempty">Cerco cataloghi e sessioni sul Mac…</div>`; requestLibrary(); };
+$("#lq").oninput = () => LIB && renderLibrary();
+$("#lsrc").onclick = e => { const b = e.target.closest("[data-src]"); if (!b) return; lsrc = b.dataset.src; renderLibrary(); };
+$("#llist").onclick = e => {
+  const k = e.target.closest("[data-lkind]");
+  if (k){ lkind = ["all","catalog","session"][[...k.parentNode.children].indexOf(k)]; renderLibrary(); return; }
+  const c = e.target.closest("[data-path]"); if (!c) return;
+  const it = LIB.items.find(i => i.path === c.dataset.path); if (!it) return;
+  if (!it.online){ toast("Collega il disco «" + it.loc + "» per aprirlo"); return; }
+  if (isCur(it)){ dev.classList.remove("library-open"); return; }
+  pendingOpen = it;
+  $("#ctitle").textContent = `Aprire «${it.name}»?`;
+  $("#ctext").textContent = `Capture One aprirà ${it.kind === "catalog" ? "il catalogo" : "la sessione"} sul Mac` + (LIB.current && LIB.current.name ? `; «${LIB.current.name}» resta aperto in un'altra finestra.` : ".");
+  dev.classList.add("confirm-open");
+};
+$("#cno").onclick = () => { pendingOpen = null; dev.classList.remove("confirm-open"); };
+$("#cyes").onclick = () => { dev.classList.remove("confirm-open"); if (!pendingOpen) return;
+  window.hws && window.hws.send(JSON.stringify({t:"cmd", c:"libraryOpen", p: pendingOpen.path})); toast("Apertura di «" + pendingOpen.name + "» in Capture One…"); };
+function onLibMsg(m){
+  if (m.t === "library"){ LIB = m; renderLibrary(); }
+  if (m.t === "document"){ LIB = null; if (dev.classList.contains("library-open")) requestLibrary(); }
+  if (m.t === "libraryOpened"){ toast("Aperto in Capture One"); dev.classList.remove("library-open"); window._got = false; setTimeout(requestLibrary, 1500); }
+  if (m.t === "error" && /^libraryOpen/.test(m.msg)) toast(m.msg.replace(/^libraryOpen: /, ""));
+}
+
+/* ---------- cornice demo ---------- */
+document.querySelectorAll("#demo button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#demo button").forEach(x => x.classList.toggle("on", x === b));
+  document.body.classList.toggle("real", b.dataset.o === "real");
+  dev.classList.toggle("portrait", b.dataset.o === "portrait");
+  fitDevice();
+});
+function fitDevice(){
+  if (document.body.classList.contains("real")){ dev.style.transform = ""; return; }
+  const w = dev.offsetWidth + 40, h = dev.offsetHeight + 90;
+  const s = Math.min(1, innerWidth / w, innerHeight / h); dev.style.transform = `translate(-50%,-50%) scale(${s})`;
+}
+addEventListener("resize", fitDevice);
+/* su iPad/telefono: niente cornice, schermo intero e orientamento reale */
+if (matchMedia("(pointer:coarse)").matches || innerWidth < 900) document.body.classList.add("real");
+
+
+/* ---------- avvio ---------- */
+renderPanel(); renderFilm(); setStatus(); fitDevice(); connect();
+</script>
+<!-- Nuova sessione (come File › Nuova sessione di Capture One) e accesso alla camera collegata all'iPad -->
+<style>
+#nsDlg{position:fixed;inset:0;z-index:90;background:#000a;display:none;align-items:center;justify-content:center;padding:16px}
+#nsDlg.on{display:flex}
+#nsDlg .nsbox{width:min(460px,100%);max-height:100%;overflow:auto;background:#1c1c1f;border:1px solid #333;border-radius:18px;padding:18px 20px 16px;color:#eee;font:15px -apple-system,system-ui,sans-serif}
+#nsDlg h3{margin:0 0 4px;font-size:18px}
+#nsDlg p.nssub{margin:0 0 14px;color:#999;font-size:13px}
+#nsDlg label{display:block;margin:10px 0 0;font-size:12px;color:#999;letter-spacing:.04em;text-transform:uppercase}
+#nsDlg input,#nsDlg select{width:100%;box-sizing:border-box;margin-top:5px;padding:11px 12px;border-radius:10px;border:1px solid #3a3a3e;background:#111113;color:#eee;font:inherit}
+#nsDlg .nsrow{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+#nsDlg .nspath{margin-top:10px;font-size:12.5px;color:#aaa;word-break:break-all}
+#nsDlg .nsbtns{display:flex;gap:10px;justify-content:flex-end;margin-top:16px}
+#nsDlg .nsbtns button{padding:11px 18px;border-radius:11px;font:inherit;border:1px solid #3a3a3e;background:#2a2a2e;color:#eee}
+#nsDlg .nsbtns .go{background:#f2a33a;border-color:#f2a33a;color:#111;font-weight:600}
+#nsDlg .nsbtns button:disabled{opacity:.5}
+#nsDlg details{margin-top:12px}#nsDlg summary{color:#ccc;font-size:14px;cursor:pointer}
+</style>
+<div id="nsDlg"><div class="nsbox">
+  <h3>Nuova sessione</h3>
+  <p class="nssub">Viene creata sul Mac, in Immagini, e aperta in Capture One.</p>
+  <label>Nome</label><input id="nsName" autocomplete="off" autocapitalize="sentences" placeholder="es. 2026.12.10_Cliente">
+  <label>Sottocartella dentro Immagini (facoltativa)</label><input id="nsSub" autocomplete="off" placeholder="es. 2026/Clienti">
+  <label>Nome acquisizione (nome degli scatti)</label><input id="nsCapName" autocomplete="off" autocapitalize="sentences" placeholder="come il nome della sessione">
+  <label>Sottocartelle in Capture (facoltative, separate da virgola)</label><input id="nsCapSubs" autocomplete="off" placeholder="es. Set 1, Set 2, Dettagli">
+  <label>Gli scatti vanno in</label><select id="nsInto"><option value="">Capture</option></select>
+  <label>Sottocartelle in Selects (facoltative, separate da virgola)</label><input id="nsSelSubs" autocomplete="off" placeholder="es. Cliente, Social">
+  <label>Modello</label><select id="nsTpl"><option value="">Nessuno</option></select>
+  <details><summary>Cartelle della sessione</summary>
+    <div class="nsrow"><div><label>Acquisizioni</label><input id="nsCap" value="Capture"></div><div><label>Selezioni</label><input id="nsSel" value="Selects"></div></div>
+    <div class="nsrow"><div><label>Output</label><input id="nsOut" value="Output"></div><div><label>Cestino</label><input id="nsTrash" value="Trash"></div></div>
+  </details>
+  <div class="nspath" id="nsPath"></div>
+  <div class="nsbtns"><button id="nsNo">Annulla</button><button class="go" id="nsGo">Crea</button></div>
+</div></div>
+<script>
+(function(){
+  const $i = id => document.getElementById(id), dlg = $i("nsDlg");
+  const today = () => { const d = new Date(), p = n => String(n).padStart(2, "0"); return `${d.getFullYear()}.${p(d.getMonth()+1)}.${p(d.getDate())}_`; };
+  const subsOf = id => $i(id).value.split(",").map(x => x.trim().replace(/[\/:]/g, "-")).filter(Boolean);
+  const intoList = () => {
+    const sel = $i("nsInto"), cur = sel.value, cap = $i("nsCap").value.trim() || "Capture";
+    sel.innerHTML = `<option value="">${cap}</option>` + subsOf("nsCapSubs").map(x => `<option value="${x.replace(/[<&"]/g, "")}">${cap} / ${x.replace(/[<&]/g, "")}</option>`).join("");
+    sel.value = [...sel.options].some(o => o.value === cur) ? cur : "";
+  };
+  const path = () => { const sub = $i("nsSub").value.trim().replace(/^\/+|\/+$/g, ""); $i("nsPath").textContent = "Sul Mac: ~/Immagini/" + (sub ? sub + "/" : "") + ($i("nsName").value.trim() || "…"); };
+  window.openNewSession = function(){
+    $i("nsName").value = today(); $i("nsGo").disabled = false; path();
+    ["nsCapName", "nsCapSubs", "nsSelSubs"].forEach(id => $i(id).value = ""); intoList();
+    dlg.classList.add("on"); cmd("sessionDefaults");
+    setTimeout(() => { const n = $i("nsName"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 60);
+  };
+  window.nsOnMsg = function(m){
+    if (m.t === "sessionDefaults"){
+      const sel = $i("nsTpl"), cur = sel.value;
+      sel.innerHTML = `<option value="">Nessuno</option>` + (m.templates || []).map(t => `<option>${String(t).replace(/[<&]/g, "")}</option>`).join("");
+      sel.value = cur;
+    } else if (m.t === "sessionCreated"){
+      dlg.classList.remove("on"); toast("Sessione «" + m.name + "» creata: la apro");
+      if (window.onSessionOpened) window.onSessionOpened(m);
+    } else if (m.t === "error" && dlg.classList.contains("on")){ $i("nsGo").disabled = false; }
+  };
+  ["nsName", "nsSub"].forEach(id => $i(id).addEventListener("input", path));
+  ["nsCapSubs", "nsCap"].forEach(id => $i(id).addEventListener("input", intoList));
+  $i("nsNo").onclick = () => dlg.classList.remove("on");
+  dlg.addEventListener("click", e => { if (e.target === dlg) dlg.classList.remove("on"); });
+  $i("nsGo").onclick = () => {
+    const name = $i("nsName").value.trim();
+    if (!name){ $i("nsName").focus(); return; }
+    $i("nsGo").disabled = true;
+    cmd("newSession", {name, sub: $i("nsSub").value.trim(), template: $i("nsTpl").value,
+      capture: $i("nsCap").value.trim() || "Capture", selects: $i("nsSel").value.trim() || "Selects",
+      output: $i("nsOut").value.trim() || "Output", trash: $i("nsTrash").value.trim() || "Trash",
+      captureName: $i("nsCapName").value.trim() || name, captureSubs: subsOf("nsCapSubs"), selectsSubs: subsOf("nsSelSubs"),
+      captureInto: $i("nsInto").value});
+  };
+  // pulsanti nel pannello Tether (e nella Libreria della modalità handheld)
+  document.addEventListener("click", e => {
+    // nell'app per iPad il "+" chiede prima se la sessione va creata su Capture One o in locale sull'iPad
+    if (e.target.closest("[data-newsession]")){ if (window.C1Native) window.C1Native.send({t: "newSession"}); else openNewSession(); return; }
+    if (e.target.closest("[data-ipadcam]")) window.C1Native && window.C1Native.tether && window.C1Native.tether();
+  });
+  window.ipadCamButton = () => (window.C1Native && window.C1Native.tether)
+    ? `<button class="chip" data-ipadcam>Camera collegata all'iPad</button>` : "";
+  const sb = document.getElementById("sessBtns"); if (sb && ipadCamButton()){ sb.insertAdjacentHTML("beforeend", ipadCamButton()); document.getElementById("sessGroup").hidden = false; }
+})();
+</script>
+<script>
+/* chiamata dall'app per iPad: off (nascosto), wait, prep, ready, busy, error */
+window.c1CamState = function(s){
+  const [st, note] = String(s).split("|"); s = st;
+  const el = document.getElementById("camst"); if (!el) return;
+  const txt = {wait:"Cerco la camera", prep:"Preparo la camera", ready:"Pronta", busy:"Invio scatto", error:"Invio non riuscito"};
+  el.hidden = !txt[s]; el.className = "camst " + s;
+  document.getElementById("camstTxt").textContent = txt[s] || "";
+  el.title = {ready:"Camera pronta a scattare", busy:"Sto inviando uno scatto al Mac (puoi continuare a scattare)", error:"Uno scatto non è arrivato: riprovo da solo", wait:"Collega la camera all'iPad", prep:"Leggo la scheda della camera"}[s] || "";
+  if (note) { el.title += (el.title ? " · " : "") + note; el.hidden = false; document.getElementById("camstTxt").textContent += (txt[s] ? " · " : "") + note; }
+  el.classList.toggle("q", !!note && /coda|Spazio/.test(note));
+};
+</script>
+<script src="/cropimage.js"></script>
+<script>CropImage.setup({on: () => cropMode, id: () => variant, show(u){
+  const [W, H] = cur.dims || [0, 0];
+  photo.style.aspectRatio = W ? `${W} / ${H}` : ""; photo.style.objectFit = W ? "fill" : "";
+  photo.src = u; $("#cropFrame").style.visibility = ""; renderCrop();
+}});</script>
+<script src="/copysel.js"></script>
+<script src="/expbrowser.js"></script>
+<script src="/exportpanel.js"></script>
+<script>
+// pannello Esporta condiviso (exportpanel.js): se era già aperto al caricamento, lo disegna ora
+ExportPanel.init({send: (c, extra) => cmd(c, extra), toast: (m, i) => toast(m, i)});
+if (document.getElementById("expPanel")) ExportPanel.mount(document.getElementById("expPanel"));
+</script>
+</body>
+</html>
